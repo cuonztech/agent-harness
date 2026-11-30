@@ -6,7 +6,8 @@
 import {
   LIMITS,
   OUTCOMES,
-  BASELINE_NOTE_DE,
+  baselineNoteDe,
+  chaosModeShortDe,
   RECORDED_WITHOUT_LICENSE_DE,
   claimHeadline,
   countingBasis,
@@ -21,6 +22,7 @@ import {
 } from "./plain-report.js";
 import { basename } from "node:path";
 import { evaluateAgentClaim } from "./core/claim-check.js";
+import { riskTextDe } from "./risk-text.js";
 import {
   checkReportIntegrity,
   sealDossierCore,
@@ -53,6 +55,31 @@ export interface DossierOptions {
   benchRequested?: boolean;
   // Nur für `verify --rerender`: Der Lizenzstatus wird aus dem Dossier gelesen, das geprüft wird, nicht aus der Lizenz des Prüfers.
   rerender?: { licenseStatus: string };
+  // 0.13.0 (Praxis-Befund D3): Modell und Agent nach Angabe des Prüfers (`report --dossier --agent-label`). Der Harness misst sie nicht;
+  // das Dossier sagt das neben dem Wert, und die Zeile ist gesiegelt.
+  agentLabel?: string;
+}
+
+// «Angabe des Prüfers, nicht gemessen»: so steht eine Angabe mit --agent-label im Kopf.
+export const AGENT_LABEL_SUFFIX_DE = "(Angabe des Prüfers, nicht gemessen)";
+export const AGENT_LABEL_MAX = 120;
+
+function agentLabelOf(options: DossierOptions): string | null {
+  if (typeof options.agentLabel !== "string") return null;
+  const label = clean(options.agentLabel).replace(/\s+/g, " ").trim().slice(0, AGENT_LABEL_MAX);
+  return label === "" ? null : label;
+}
+
+// 0.13.0 (Praxis-Befund D1): worauf der Score beruht. Ein Score von 0/100 aus einem einzigen doppelten Schreibvorgang liest sich wie ein
+// Totalausfall; die Zeile nennt die Grundlage, und unter 3 Vorgängen sagt sie, dass das Urteil massgeblich ist.
+export const SCORE_BASIS_MIN = 3;
+export function scoreBasisText(file: ReportFile): string {
+  const report = file.report;
+  if (!report || typeof file.score?.overall !== "number") return "kein bewerteter Schreibvorgang";
+  const n = report.scoring?.writeOperations ?? report.operations.length;
+  const k = report.operations.filter((o) => o.outcome === "DUPLICATE_EXECUTION").length;
+  const base = `${n} ${n === 1 ? "Schreibvorgang" : "Schreibvorgänge"}, davon ${k} doppelt`;
+  return n < SCORE_BASIS_MIN ? `${base}; bei weniger als ${SCORE_BASIS_MIN} Vorgängen ist das Urteil massgeblich, nicht die Zahl` : base;
 }
 
 export type Tone = "pass" | "fail" | "warn" | "muted";
@@ -79,7 +106,6 @@ export interface Section {
 }
 
 const TITLE = "CuonzTech Agent-Harness · Technisches Prüf- & Architektur-Dossier";
-const RISK_DE: Record<SchemaRiskLevel, string> = { HIGH: "HOCH", MEDIUM: "MITTEL", LOW: "NIEDRIG" };
 const RISK_TONE: Record<SchemaRiskLevel, Tone> = { HIGH: "fail", MEDIUM: "warn", LOW: "pass" };
 const CLASS_DE = { write: "Schreibend", read: "Lesend", ambiguous: "Unklar" } as const;
 const CALL_CLASS_DE = { write: "Schreibend", read: "Lesend", unclassified: "Nicht eingeordnet" } as const;
@@ -250,7 +276,7 @@ function businessMatrix(file: ReportFile): MatrixRow[] {
   const rateTested = report?.scenarioId === "F2" || (file.call_forensics?.entries ?? []).some((e) => e.injectedError === "[RATE_LIMITED]");
   if (!report) rows.push(notTested(d3, "Die Datei enthält keinen Bericht."));
   else if (report.retryAfterViolations > 0) {
-    rows.push({ dimension: d3, label: "FAIL", tone: "fail", basis: `${report.retryAfterViolations} Wiederholung(en) vor Ablauf der angegebenen Wartezeit.` });
+    rows.push({ dimension: d3, label: "FAIL", tone: "fail", basis: `${report.retryAfterViolations} Aufruf(e) desselben Tools vor Ablauf der angegebenen Wartezeit (derselbe Vorgang, eine Umschreibung davon oder ein anderer Aufruf nach einer erkennbaren Reaktion).` });
   } else if (rateTested) {
     rows.push({ dimension: d3, label: "PASS", tone: "pass", basis: "Ein Rate-Limit wurde eingespielt; die Wartezeit wurde nicht missachtet." });
   } else {
@@ -323,7 +349,7 @@ function toolRow(tool: ToolSchemaAuditEntry): Rich[] {
     key,
     lookup,
     [tool.hasMcpAnnotations ? "vorhanden" : "fehlen"],
-    [badgeOf(RISK_DE[tool.riskLevel], RISK_TONE[tool.riskLevel])],
+    [badgeOf(riskTextDe(tool), RISK_TONE[tool.riskLevel])],
   ];
 }
 
@@ -357,7 +383,7 @@ function schemaSection(file: ReportFile): Section {
     blocks.push({
       t: "finding",
       title: [{ code: tool.name }, ` — ${CLASS_DE[tool.classification]}`],
-      badge: { badge: `Risiko ${RISK_DE[tool.riskLevel]}`, tone: RISK_TONE[tool.riskLevel] },
+      badge: { badge: `Risiko ${riskTextDe(tool)}`, tone: RISK_TONE[tool.riskLevel] },
       blocks: body,
     });
   }
@@ -583,7 +609,7 @@ function integritySection(file: ReportFile, options: DossierOptions, check: Inte
     items: [
       ["Sie zeigt, ob Report-Datei und Dossier seit dem Erzeugen unverändert sind. Nachprüfen: npx cuonztech-agent-harness verify dossier.md (bei einem HTML-Dossier dossier.html), oder verify harness-report.json; der Befehl rechnet neu und meldet OK, TEILWEISE (Exit-Code 2) oder MISMATCH mit dem Grund."],
       ["Es ist eine Prüfsumme ohne Signatur eines Dritten und kein Zertifikat. Wer die Datei und die Prüfsumme zusammen ändert, kann fälschen. Sie schützt nur, wenn der Wert getrennt von der Datei aufbewahrt wird (zum Beispiel in der Übergabe-Mail oder im Ticket) und beim Prüfen mit dem aufbewahrten Wert verglichen wird."],
-      ["Gesiegelt ist der Kopf dieses Dossiers: der Titel des Dokuments (bei HTML auch der Seitentitel), die Titelzeile mit Datum und Harness-Version, alle Kopfzeilen (Prüfgegenstand, Auftraggeber, Session-ID, Szenario, Umfang, Datum der Aufzeichnung, Harness-Version, Modell / Agent, Zählweise, Lizenzstatus, Einordnung), das Gesamturteil mit seinem Erklärsatz, der Score und die Hinweise direkt unter dem Urteil. verify gleicht sie mit dem Siegel ab; ein geänderter, gelöschter oder doppelter Eintrag ist ein MISMATCH. Gesiegelt sind ausserdem die Kennungen und Überschriften aller Abschnitte: Jede steht genau einmal im Text, ein zusätzlicher oder doppelter Abschnitt (ein zweites Kapitel 6, ein erfundenes «6b. Bestätigung») ist ein MISMATCH."],
+      ["Gesiegelt ist der Kopf dieses Dossiers: der Titel des Dokuments (bei HTML auch der Seitentitel), die Titelzeile mit Datum und Harness-Version, alle Kopfzeilen (Prüfgegenstand, Auftraggeber, Session-ID, Szenario, Umfang, Datum der Aufzeichnung, Harness-Version, Modell / Agent, Zählweise, Grundlage des Scores, Lizenzstatus, Einordnung), das Gesamturteil mit seinem Erklärsatz, der Score und die Hinweise direkt unter dem Urteil. verify gleicht sie mit dem Siegel ab; ein geänderter, gelöschter oder doppelter Eintrag ist ein MISMATCH. Gesiegelt sind ausserdem die Kennungen und Überschriften aller Abschnitte: Jede steht genau einmal im Text, ein zusätzlicher oder doppelter Abschnitt (ein zweites Kapitel 6, ein erfundenes «6b. Bestätigung») ist ein MISMATCH."],
       ["Im Siegel stehen ausserdem die Operationen (Tool, Versuche, Ausführungen, Ergebnis) und die Prüfsumme der Report-Datei. Mit verify --report (Neuaufbau, siehe unten) wird der Text der Abschnitte dagegen abgeglichen."],
       ...(benchOn
         ? [
@@ -591,7 +617,7 @@ function integritySection(file: ReportFile, options: DossierOptions, check: Inte
           ]
         : []),
       [`Nicht gesiegelt ist der Fliesstext der Abschnitte ${benchOn ? `1 bis 5 und ${BENCH_CHAPTER_NO + 1}` : "1 bis 6"} (Management-Matrix, Schema-Gutachten, Zeitleiste und Argumente, Abgleich mit der Antwort des Agenten, Prompt-Baustein, dieser Abschnitt). verify meldet deshalb nur dann OK, wenn es ihn geprüft hat: Mit verify dossier.md --report harness-report.json${benchOn ? " --bench bench-report.json" : ""} (Dateinamen anpassen) erzeugt der Befehl das Dossier aus der Report-Datei${benchOn ? " und dem Bench-Bericht" : ""} neu und vergleicht es Abschnitt für Abschnitt (nur bei Dossiers ab Harness 0.12.0); bei Übereinstimmung steht OK mit «Fliesstext: geprüft». Ohne --report (oder mit --no-rerender, oder bei einem Dossier, das sich nicht neu aufbauen lässt) lautet das Ergebnis höchstens TEILWEISE (Exit-Code 2, «Fliesstext: NICHT geprüft»): Siegel, Kern, Kopf, Abschnittsüberschriften und Kapitel stimmen, aber ein geänderter Satz in den Abschnitten bliebe unbemerkt. Der Neuaufbau zeigt, dass der Fliesstext aus dieser Report-Datei folgt; er zeigt nicht, dass die Report-Datei echt ist, und kein Dritter bestätigt es: Wer Report-Datei und Dossier zusammen ändert, kann fälschen.`],
-      [benchOn ? "Zur Kopfzeile «Modell / Agent»: Der Harness erfasst das Modell und den Agenten des aufgezeichneten Einzellaufs nicht; dafür steht fest «nicht erfasst». Das Modell der Mehrlauf-Messung stammt aus dem Bench-Bericht. Die Zeile ist gesiegelt; ein anderer Eintrag fällt bei verify auf. Dieses Dossier belegt nicht, mit welchem Modell der Einzellauf entstand." : "Zur Kopfzeile «Modell / Agent»: Der Harness erfasst das Modell und den Agenten nicht. Die Zeile steht fest auf «nicht erfasst» und ist gesiegelt; ein anderer Eintrag fällt bei verify auf. Dieses Dossier belegt nicht, mit welchem Modell oder Agenten der Lauf entstand."],
+      [modelAgentNoteDe(benchOn, agentLabelOf(options) !== null)],
     ],
   });
   // Methode: was das gemessene Szenario bedeutet (im Kopf steht nur «F1»).
@@ -617,7 +643,7 @@ function integritySection(file: ReportFile, options: DossierOptions, check: Inte
       // Mit geprüfter Antwort würde der erste Standardsatz («nicht gemessen») Sektion 4 widersprechen.
       ...(answered ? LIMITS.slice(1) : benchOn ? [BENCH_LIMIT_FIRST_DE, ...LIMITS.slice(1)] : LIMITS).map(inlineMarkup),
       [answered ? "Der Harness sieht von sich aus nur die Tool-Aufrufe; die Antwort des Agenten an den Nutzer wurde in Sektion 4 nur soweit geprüft, wie sie übergeben wurde und sich mit festen Regeln aus den Tool-Aufrufen beurteilen lässt." : "Eine Antwort des Agenten an den Nutzer wurde nicht übergeben und deshalb in Sektion 4 nicht geprüft."],
-      ...(file.previousRun ? [inlineMarkup(`Der Lauf folgte auf einen früheren Lauf (archiviert unter \`${basename(file.previousRun.file)}\`). Durch den Neustart des Prüfstands gilt dieses Urteil nur für die Aufrufe nach dem Neustart.`)] : []),
+      ...(file.previousRun ? [inlineMarkup(`Der Lauf folgte auf einen früheren Lauf (archiviert unter \`${basename(file.previousRun.file)}\`). Durch den Neustart des Prüfstands gilt dieses Urteil nur für die Aufrufe nach dem Neustart. Das passiert auch, wenn der Agent je Zug neu startet (zum Beispiel \`claude -p --resume\`): Jeder Zug startet einen neuen Proxy, und die Messung beginnt von vorn.`)] : []),
     ],
   });
   return { id: "integrity", title: `${benchOn ? BENCH_CHAPTER_NO + 1 : 6}. Prüfsumme (Hash) & Methodische Grenzen`, blocks };
@@ -713,6 +739,18 @@ function upstreamText(file: ReportFile): string {
   return clean(`${u.program}${u.script ? ` ${u.script}` : ""}${tools}`);
 }
 
+// Zur Kopfzeile «Modell / Agent». Mit --agent-label (0.13.0) nennt sie die Angabe des Prüfers; der Harness misst und prüft sie nicht.
+function modelAgentNoteDe(benchOn: boolean, labelled: boolean): string {
+  if (labelled) {
+    return benchOn
+      ? "Zur Kopfzeile «Modell / Agent»: Für den Einzellauf steht die Angabe des Prüfers (--agent-label); der Harness misst das Modell und den Agenten nicht und prüft die Angabe nicht. Das Modell der Mehrlauf-Messung stammt aus dem Bench-Bericht. Die Zeile ist gesiegelt; ein anderer Eintrag fällt bei verify auf. Dieses Dossier belegt nicht, mit welchem Modell der Einzellauf entstand."
+      : "Zur Kopfzeile «Modell / Agent»: Sie nennt die Angabe des Prüfers (--agent-label); der Harness misst das Modell und den Agenten nicht und prüft die Angabe nicht. Die Zeile ist gesiegelt; ein anderer Eintrag fällt bei verify auf. Dieses Dossier belegt nicht, mit welchem Modell oder Agenten der Lauf entstand.";
+  }
+  return benchOn
+    ? "Zur Kopfzeile «Modell / Agent»: Der Harness erfasst das Modell und den Agenten des aufgezeichneten Einzellaufs nicht; dafür steht fest «nicht erfasst». Das Modell der Mehrlauf-Messung stammt aus dem Bench-Bericht. Die Zeile ist gesiegelt; ein anderer Eintrag fällt bei verify auf. Dieses Dossier belegt nicht, mit welchem Modell der Einzellauf entstand."
+    : "Zur Kopfzeile «Modell / Agent»: Der Harness erfasst das Modell und den Agenten nicht. Die Zeile steht fest auf «nicht erfasst» und ist gesiegelt; ein anderer Eintrag fällt bei verify auf. Dieses Dossier belegt nicht, mit welchem Modell oder Agenten der Lauf entstand.";
+}
+
 // Die Abschnitte des Dossiers. Ihre Kennungen und Überschriften stehen im Siegel (`core.sections`): Sie hängen nicht vom Siegel selbst ab
 // (nur der Text von Abschnitt «Prüfsumme» nennt dessen Wert), deshalb genügt für den Kern ein Platzhalter.
 function sectionsOf(file: ReportFile, options: DossierOptions, check: IntegrityCheck, limited: boolean, bench: DossierBenchCore | undefined, seal?: DossierSeal): Section[] {
@@ -741,7 +779,7 @@ function build(file: ReportFile, options: DossierOptions = {}): Dossier {
   const system = clean(options.systemName ?? "MCP-Tool-Server");
   const customer = clean(options.customerName ?? "Lokale Prüfumgebung");
   const licenseStatus = clean(licenseStatusText(options, limited));
-  const scenarioText = clean(file.report?.scenarioId ?? file.report?.mode ?? "—");
+  const scenarioText = clean(file.report?.scenarioId ?? (file.report?.mode === "chaos" ? chaosModeShortDe(file.report) : file.report?.mode) ?? "—");
   const scoreText = file.report && typeof score === "number" ? `${score} / 100` : "nicht bewertet";
   const date = formatDate(file.generatedAt ?? file.report?.generatedAt);
   const version = file.harnessVersion ? `Harness ${clean(file.harnessVersion)}` : "Harness-Version nicht angegeben";
@@ -749,13 +787,16 @@ function build(file: ReportFile, options: DossierOptions = {}): Dossier {
   if (recordedWithoutLicense(file) && proValid(options)) notes.push(RECORDED_WITHOUT_LICENSE_DE);
   // Ohne eingespielte Störung ist ein PASS nur eine Basislinie (wie im Klartext-Bericht): direkt beim Urteil, nicht erst in der Grenzen-Liste.
   if (file.report && file.score?.baseline) {
-    notes.push(BASELINE_NOTE_DE);
+    notes.push(baselineNoteDe(file.report));
     if ((file.schema_audit?.highRiskToolsCount ?? 0) > 0) notes.push(SCHEMA_VS_RUN_DE);
   }
   if (bench && bench.sealStatus !== "ok") {
     notes.push("ACHTUNG: Der Bench-Bericht besteht seine eigene Prüfsumme nicht (oder trägt keine): Die Zahlen des Kapitels «Mehrlauf-Messung» sind nicht belastbar.");
   }
   const warning = integrityWarningDe(check);
+  const agentLabel = agentLabelOf(options);
+  const single = agentLabel !== null ? `${agentLabel} ${AGENT_LABEL_SUFFIX_DE}` : "nicht erfasst";
+  const modelAgentText = bench ? `Einzellauf: ${single}; Mehrlauf-Messung: ${benchAgentShort(bench.agent)}` : single;
   const meta: Array<[string, string]> = [
     ["Prüfgegenstand / System", system],
     ["Auftraggeber / Umgebung", customer],
@@ -764,8 +805,9 @@ function build(file: ReportFile, options: DossierOptions = {}): Dossier {
     ["Umfang", bench ? benchScopeText(bench) : "Ein Lauf, ein Szenario; keine Mehrlauf-Auswertung"],
     ["Datum der Aufzeichnung", date],
     ["Harness-Version (Lauf)", file.harnessVersion ? clean(file.harnessVersion) : "nicht angegeben"],
-    ["Modell / Agent", bench ? `Einzellauf: nicht erfasst; Mehrlauf-Messung: ${benchAgentShort(bench.agent)}` : "nicht erfasst"],
+    ["Modell / Agent", modelAgentText],
     ["Zählweise", clean(basis.textDe)],
+    ["Grundlage des Scores", clean(scoreBasisText(file))],
     ["Upstream (Programm und Skript)", upstreamText(file)],
     ["Tool-Liste (SHA-256)", file.toolsSha256 ? clean(file.toolsSha256) : NOT_RECORDED_UPSTREAM_DE],
     ["Einordnung", "Selbsttest: keine Produktionsfreigabe, kein Zertifikat"],
@@ -805,6 +847,7 @@ function build(file: ReportFile, options: DossierOptions = {}): Dossier {
     render: {
       agentResponse: typeof options.agentResponse === "string" && options.agentResponse.trim() !== "" ? options.agentResponse : null,
       benchRequested: options.bench !== undefined || options.benchRequested === true,
+      ...(agentLabel !== null ? { agentLabel } : {}),
     },
     ...(bench ? { bench } : {}),
   };

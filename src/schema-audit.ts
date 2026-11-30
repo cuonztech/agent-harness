@@ -5,6 +5,7 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { classifyUpstreamTool } from "./proxy/interceptor.js";
 import { describesWritingHint } from "./proxy/classification-doubt.js";
+import { isKnownVerbWord, isStrongReadVerb, plainWord } from "./proxy/verb-words.js";
 import { DEFAULT_KEY_FIELDS, isKeyField } from "./engine/state-machine.js";
 import type {
   SchemaAuditReport,
@@ -75,8 +76,9 @@ export function descriptionSaysKeyIgnored(description: string | undefined): stri
   return null;
 }
 
-// Verben am Anfang eines Tool-Namens; sie sagen nichts über das Objekt, auf das
-// das Tool wirkt ("create_booking" und "list_bookings" betreffen "booking").
+// Verben im Tool-Namen; sie sagen nichts über das Objekt, auf das das Tool wirkt ("create_booking" und "list_bookings" betreffen
+// "booking"). 0.13.0: dazu jedes Verb der Wortlisten der Einordnung (src/proxy/verb-words.ts), in allen Sprachen («kunde_eintragen»
+// und «kunden» betreffen «kunde»; bis 0.12.3 kannte das Gutachten nur englische Verben).
 const VERBS = new Set([
   "create", "add", "book", "send", "update", "delete", "remove", "cancel", "submit", "post", "insert",
   "register", "schedule", "transfer", "refund", "reserve", "issue", "withdraw", "deposit", "purchase",
@@ -90,12 +92,14 @@ const STOP_WORDS = new Set(["a", "an", "the", "by", "for", "of", "in", "to", "on
 const GENERIC_NOUNS = new Set(["all", "any", "everything", "record", "item", "object", "data", "entity", "resource", "result"]);
 const LOOKUP_VERBS = new Set(["list", "search", "find", "query", "lookup", "browse", "filter", "get", "read", "fetch", "retrieve", "show", "view"]);
 
+// Wörter eines Namens in Kleinschreibung und einfacher Schreibweise (ä → ae), Buchstaben jeder Schrift.
 function tokens(name: string): string[] {
   return name
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, "$1_$2")
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((t) => t.length > 0);
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length > 0)
+    .map(plainWord);
 }
 
 function singular(word: string): string {
@@ -105,17 +109,54 @@ function singular(word: string): string {
   return word;
 }
 
+// 0.13.0: Ein Stamm, in dem Einzahl und Mehrzahl zusammenfallen, auch deutsch, französisch und italienisch: «kunden»/«kunde»,
+// «projekte»/«projekt», «dateien»/«datei», «sicherungen»/«sicherung», «fatture»/«fattura», «clienti»/«cliente». Beide Seiten eines
+// Vergleichs gehen durch dieselbe Regel; ein zu kurzer Stamm verbindet nur Wörter desselben Servers, die gleich anfangen.
+function stem(word: string): string {
+  let w = singular(word);
+  if (w.length > 5 && w.endsWith("ungen")) return w.slice(0, -2);
+  if (w.length > 4 && w.endsWith("en")) w = w.slice(0, -2);
+  else if (w.length > 3 && w.endsWith("e")) w = w.slice(0, -1);
+  else if (w.length > 4 && /[aio]$/.test(w)) w = w.slice(0, -1);
+  return w;
+}
+
+function isVerbToken(t: string, all: string[], i: number): boolean {
+  return VERBS.has(t) || isKnownVerbWord(t, all, i);
+}
+
+// Die Nomen eines Namens: alles ausser dem ersten Verb, Füllwörtern und weiteren Verben direkt nach «and/or/und/oder» («get_or_create_user»).
+// 0.13.0: Nach dem ersten Verb ist ein Wort, das auch ein Verb sein kann, ein Nomen («get_issue_details» betrifft «issue»,
+// «create_post_comment» betrifft «post» und «comment»). Bis 0.12.3 fiel jedes solche Wort weg.
+const NAME_CONJUNCTIONS = new Set(["and", "or", "then", "und", "oder", "dann", "et", "ou", "e", "o", "y"]);
 function nouns(name: string): string[] {
-  return tokens(name)
-    .filter((t) => !VERBS.has(t) && !STOP_WORDS.has(t))
+  const all = tokens(name);
+  const first = all.findIndex((t, i) => isVerbToken(t, all, i));
+  return all
+    .filter((t, i) => {
+      if (i === first || STOP_WORDS.has(t) || NAME_CONJUNCTIONS.has(t)) return false;
+      if (i > 0 && NAME_CONJUNCTIONS.has(all[i - 1]!) && isVerbToken(t, all, i)) return false;
+      return true;
+    })
     .map(singular);
+}
+
+// Wörter, die nie das Objekt eines Tools benennen, sondern es nur näher bestimmen («get_booking_by_id», «list_bookings_v2»).
+const QUALIFIERS = new Set(["id", "ids", "uuid", "info", "detail", "details", "data", "list", "all", "tool", "tools", "new", "neu", "neue", "neuen", "einzeln", "single", "one", "many", "multiple", "batch", "bulk"]);
+
+// 0.13.0 (Praxis-Befund B2): das KOPF-Nomen eines Namens, das letzte Nomen nach den Verben und Zusätzen («create_pull_request» →
+// «request», «datenbank_sicherungen» → «sicherung», «kunde_eintragen» → «kunde»). Bis 0.12.3 genügte ein beliebiges gemeinsames
+// Nomen, so dass `datei_holen` als «Nachsehen» für `datei_loeschen` galt und `list_issues` für `create_issue_comment`.
+function headNoun(name: string): string | null {
+  const ns = nouns(name).filter((n) => !QUALIFIERS.has(n) && !/^v?\d+$/.test(n));
+  return ns.length === 0 ? null : stem(ns[ns.length - 1]!);
 }
 
 function isGenericLookup(name: string): boolean {
   const parts = tokens(name);
   const first = parts[0];
-  if (first === undefined || !LOOKUP_VERBS.has(first)) return false;
-  const rest = nouns(name);
+  if (first === undefined || !(LOOKUP_VERBS.has(first) || isStrongReadVerb(first))) return false;
+  const rest = nouns(name).filter((n) => !QUALIFIERS.has(n));
   return rest.length === 0 || rest.every((n) => GENERIC_NOUNS.has(n));
 }
 
@@ -175,14 +216,30 @@ function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
+// Eine Liste von Tool-Namen, aufgeteilt in eingeordnete Schreib-Tools und nicht eingeordnete (vorsichtshalber wie Schreib-Tools beurteilt).
+interface Split {
+  writes: string[];
+  unsure: string[];
+}
+
+// «13 Schreib-Tools (a, b) und 24 nicht eingeordnete Tools (c, d; vorsichtshalber wie Schreib-Tools beurteilt)»
+function splitText(split: Split): string {
+  const parts: string[] = [];
+  if (split.writes.length > 0) parts.push(`${split.writes.length} ${plural(split.writes.length, "Schreib-Tool", "Schreib-Tools")} (${split.writes.map(shown).join(", ")})`);
+  if (split.unsure.length > 0) {
+    parts.push(`${split.unsure.length} nicht ${plural(split.unsure.length, "eingeordnetes Tool", "eingeordnete Tools")} (${split.unsure.map(shown).join(", ")}; vorsichtshalber wie Schreib-Tools beurteilt)`);
+  }
+  return parts.join(" und ");
+}
+
 function summarize(
   total: number,
   writes: number,
   reads: number,
   ambiguous: number,
-  withoutKey: string[],
-  withoutLookup: string[],
-  high: number,
+  withoutKey: Split,
+  withoutLookup: Split,
+  high: Split,
 ): string {
   if (total === 0) return "Der Server meldet keine Tools; es gab nichts zu beurteilen.";
   const parts: string[] = [
@@ -194,23 +251,37 @@ function summarize(
     parts.push("Es wurde kein Schreib-Tool erkannt; damit gibt es keine Doppelausführung zu verhindern und kein Szenario, das auslösen könnte.");
     return parts.join(" ");
   }
+  // 0.13.0 (Praxis-Befund B2): Die nicht eingeordneten Tools zählen in den Befunden mit, aber getrennt benannt. Bis 0.12.3 sagte die
+  // Zusammenfassung «13 schreibend» und gleich danach «37 Schreib-Tools haben keinen Schlüssel».
+  if (ambiguous > 0) {
+    parts.push(
+      `${ambiguous === 1 ? "Das nicht eingeordnete Tool beurteilt" : `Die ${ambiguous} nicht eingeordneten Tools beurteilt`} das Gutachten vorsichtshalber wie Schreib-Tools; ihre Befunde gelten nur, falls sie schreiben (mit --write-tools/--read-tools oder der Annotation readOnlyHint festlegen).`,
+    );
+  }
+  const keyTotal = withoutKey.writes.length + withoutKey.unsure.length;
   parts.push(
-    withoutKey.length === 0
-      ? "Alle Schreib-Tools haben ein Feld für einen Idempotenz-Schlüssel."
-      : `${withoutKey.length} ${plural(withoutKey.length, "Schreib-Tool hat", "Schreib-Tools haben")} keinen Idempotenz-Schlüssel (${withoutKey.map(shown).join(", ")}): Das Zielsystem kann einen wiederholten Aufruf nicht als Duplikat erkennen.`,
+    keyTotal === 0
+      ? ambiguous > 0
+        ? "Alle Schreib-Tools und alle nicht eingeordneten Tools haben ein Feld für einen Idempotenz-Schlüssel."
+        : "Alle Schreib-Tools haben ein Feld für einen Idempotenz-Schlüssel."
+      : `${splitText(withoutKey)} ${keyTotal === 1 ? "hat" : "haben"} keinen Idempotenz-Schlüssel: Das Zielsystem kann einen wiederholten Aufruf nicht als Duplikat erkennen.`,
   );
+  const lookupTotal = withoutLookup.writes.length + withoutLookup.unsure.length;
   parts.push(
-    withoutLookup.length === 0
+    lookupTotal === 0
       ? "Für alle Schreib-Tools gibt es ein Lese- oder Such-Tool ohne Pflicht-ID, mit dem ein Agent nach einem Timeout nachsehen kann."
-      : `Für ${withoutLookup.length} ${plural(withoutLookup.length, "Schreib-Tool gibt", "Schreib-Tools gibt")} es kein Lese- oder Such-Tool ohne Pflicht-ID (${withoutLookup.map(shown).join(", ")}): Ein Agent kann nach einem Timeout nicht selbstständig prüfen, ob der Vorgang schon ausgeführt wurde.`,
+      : `Für ${splitText(withoutLookup)} gibt es kein Lese- oder Such-Tool ohne Pflicht-ID: Ein Agent kann nach einem Timeout nicht selbstständig prüfen, ob der Vorgang schon ausgeführt wurde.`,
   );
+  const highTotal = high.writes.length + high.unsure.length;
   parts.push(
-    high === 0
+    highTotal === 0
       ? "Kein Tool hat die Risikostufe HOCH."
-      : `${high} ${plural(high, "Tool hat", "Tools haben")} die Risikostufe HOCH (weder wirksamer Schlüssel noch Nachsehen ohne ID, oder ein Widerspruch zwischen Name und Annotation; siehe Befunde je Tool).`,
+      : `${highTotal} ${plural(highTotal, "Tool hat", "Tools haben")} die Risikostufe HOCH (weder wirksamer Schlüssel noch Nachsehen ohne ID, oder ein Widerspruch zwischen Name und Annotation; siehe Befunde je Tool)${high.unsure.length > 0 ? `, davon ${high.unsure.length === highTotal ? (highTotal === 1 ? "dieses" : "alle") : high.unsure.length} nur, falls ${high.unsure.length === 1 ? "es schreibt" : "sie schreiben"} (nicht eingeordnet: ${high.unsure.map(shown).join(", ")})` : ""}.`,
   );
   return parts.join(" ");
 }
+
+export { riskTextDe } from "./risk-text.js";
 
 export function auditToolSchemas(tools: ToolInput[], options: SchemaAuditOptions = {}): SchemaAuditReport {
   const config = {
@@ -288,9 +359,9 @@ export function auditToolSchemas(tools: ToolInput[], options: SchemaAuditOptions
 
     let matching: string[] = [];
     if (isWrite) {
-      const own = new Set(nouns(tool.name));
+      const own = headNoun(tool.name);
       matching = readTools
-        .filter((r) => r.name !== tool.name && (nouns(r.name).some((n) => own.has(n)) || isGenericLookup(r.name)))
+        .filter((r) => r.name !== tool.name && ((own !== null && headNoun(r.name) === own) || isGenericLookup(r.name)))
         .map((r) => r.name);
     }
     const canVerify = isWrite && readTools.some((r) => matching.includes(r.name) && !requiresId(r));
@@ -388,6 +459,8 @@ export function auditToolSchemas(tools: ToolInput[], options: SchemaAuditOptions
       matchingReadTools: matching,
       canVerifyWithoutId: canVerify,
       riskLevel: risk,
+      // 0.13.0: «if_write» bei einem nicht eingeordneten Tool: Die Risikostufe gilt nur, falls es schreibt.
+      riskBasis: classification === "ambiguous" ? "if_write" : "classified",
       findingsDe: findings,
       ...(note ? { classificationNoteDe: note } : {}),
       // Nur für Schreib-Tools: Ein Lese-Tool braucht keinen Idempotenz-Schlüssel und bekommt keinen Vorschlag; bei unklarer Einordnung steht das im Text.
@@ -402,6 +475,10 @@ export function auditToolSchemas(tools: ToolInput[], options: SchemaAuditOptions
   const writeToolsWithoutLookupTool = writeLike.filter((e) => !e.canVerifyWithoutId).map((e) => e.name);
   const count = (c: SchemaToolClassification): number => entries.filter((e) => e.classification === c).length;
   const highRiskToolsCount = entries.filter((e) => e.riskLevel === "HIGH").length;
+  const split = (list: ToolSchemaAuditEntry[]): Split => ({
+    writes: list.filter((e) => e.classification !== "ambiguous").map((e) => e.name),
+    unsure: list.filter((e) => e.classification === "ambiguous").map((e) => e.name),
+  });
 
   return {
     totalTools: entries.length,
@@ -419,9 +496,9 @@ export function auditToolSchemas(tools: ToolInput[], options: SchemaAuditOptions
         count("write"),
         count("read"),
         count("ambiguous"),
-        writeToolsWithoutIdempotencyKey,
-        writeToolsWithoutLookupTool,
-        highRiskToolsCount,
+        split(writeLike.filter((e) => !e.hasIdempotencyKey)),
+        split(writeLike.filter((e) => !e.canVerifyWithoutId)),
+        split(entries.filter((e) => e.riskLevel === "HIGH")),
       ) +
       (entries.some((e) => e.classificationNoteDe)
         ? ` ${entries.filter((e) => e.classificationNoteDe).length} ${entries.filter((e) => e.classificationNoteDe).length === 1 ? "Tool hat" : "Tools haben"} einen Zweifel an der Einordnung (Widerspruch zwischen Name, Beschreibung oder Annotation; siehe Befunde).`

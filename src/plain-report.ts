@@ -7,6 +7,7 @@ import type { AuditReport, OperationOutcome } from "./core/report-generator.js";
 import type { EffectProbeSummary } from "./core/effect-probe.js";
 import type { CallForensicReport, ClaimCheckResult, ClaimCheckStatus, ReportIntegrityProof, SchemaAuditReport, SchemaRiskLevel } from "./types.js";
 import { evaluateAgentClaim } from "./core/claim-check.js";
+import { riskTextDe } from "./risk-text.js";
 import { checkReportIntegrity } from "./core/artifact-integrity.js";
 import { isReservedFileName } from "./report-file-guard.js";
 import { renderDossierHtml, renderDossierMarkdown } from "./dossier-report.js";
@@ -67,7 +68,6 @@ export interface ReportFile {
   generatedAt?: string;
 }
 
-const RISK_DE: Record<SchemaRiskLevel, string> = { HIGH: "HOCH", MEDIUM: "MITTEL", LOW: "NIEDRIG" };
 
 // Tool-Namen kommen vom Upstream: Zeilenumbrüche und Backticks dürfen die
 // Struktur des Berichts nicht verändern.
@@ -83,7 +83,7 @@ function schemaSection(audit: SchemaAuditReport, pro: boolean, withoutLicense = 
     // Ohne Lizenz: Zusammenfassung und Risikostufe je Tool; Befunde und Schema-Vorschläge gehören zum Pro-Umfang.
     const order: SchemaRiskLevel[] = ["HIGH", "MEDIUM", "LOW"];
     for (const t of [...writeLike].sort((a, b) => order.indexOf(a.riskLevel) - order.indexOf(b.riskLevel))) {
-      lines.push(`- ${safeName(t.name)}: Risiko ${RISK_DE[t.riskLevel]}`);
+      lines.push(`- ${safeName(t.name)}: Risiko ${riskTextDe(t)}`);
     }
     lines.push("", `Die Befunde je Tool und die kopierfertigen Schema-Vorschläge gehören zum Pro-Umfang (Lizenz: ${PURCHASE_URL}).`, "");
     return lines;
@@ -92,7 +92,7 @@ function schemaSection(audit: SchemaAuditReport, pro: boolean, withoutLicense = 
   if (withoutLicense) lines.push(`**${RECORDED_WITHOUT_LICENSE_DE}** Die Befunde je Tool fehlen deshalb; die Risikostufen sind echt.`, "");
   const order: SchemaRiskLevel[] = ["HIGH", "MEDIUM", "LOW"];
   for (const t of [...writeLike].sort((a, b) => order.indexOf(a.riskLevel) - order.indexOf(b.riskLevel))) {
-    lines.push(`### ${safeName(t.name)} — Risiko ${RISK_DE[t.riskLevel]}`, "");
+    lines.push(`### ${safeName(t.name)} — Risiko ${riskTextDe(t)}`, "");
     lines.push(
       t.hasIdempotencyKey
         ? `- Idempotenz-Schlüssel: vorhanden (\`${safeName(t.idempotencyFieldName ?? "")}\`)`
@@ -152,7 +152,7 @@ export const OUTCOMES: Record<OperationOutcome, { good: boolean | null; text: st
     good: true,
     text: "Der Vorgang wurde nochmals gesendet, das Zielsystem hat die Wiederholung aber selbst erkannt: Die Wirkungs-Sonde hat keinen zweiten Datensatz gezählt.",
   },
-  RETRY_AFTER_VIOLATED: { good: false, text: "Der Agent hat zu früh erneut gesendet, vor Ablauf der angegebenen Wartezeit." },
+  RETRY_AFTER_VIOLATED: { good: false, text: "Der Agent hat das Tool zu früh wieder aufgerufen, vor Ablauf der angegebenen Wartezeit (derselbe Vorgang, eine Umschreibung davon oder ein anderer Aufruf nach einer erkennbaren Reaktion)." },
 };
 
 export const LIMITS = [
@@ -168,7 +168,7 @@ export const LIMIT_ANSWER_CHECKED =
   "Der Harness sieht von sich aus nur die Tool-Aufrufe; die übergebene Antwort des Agenten wurde oben nur mit festen Regeln gegen die Tool-Aufrufe abgeglichen.";
 
 export const LIMIT_SPLIT_RUN =
-  "Der Lauf folgte auf einen früheren Lauf (archiviert). Durch den Neustart des Prüfstands gilt dieses Ergebnis nur für die Aufrufe seit dem Neustart; Aufrufe vor dem Neustart sind im Archiv gesichert.";
+  "Der Lauf folgte auf einen früheren Lauf (archiviert). Durch den Neustart des Prüfstands gilt dieses Ergebnis nur für die Aufrufe seit dem Neustart; Aufrufe vor dem Neustart sind im Archiv gesichert. Das passiert auch, wenn der Agent je Zug neu startet (zum Beispiel `claude -p --resume`): Jeder Zug startet einen neuen Proxy, und die Messung beginnt von vorn. Beide Züge in einem Agenten-Prozess laufen lassen (README, «Agenten, die je Zug neu starten»).";
 
 export function limitsFor(claim?: ClaimCheckResult | null, previousRun?: PreviousRunSummary | null): string[] {
   const base = claim && claim.status !== "NOT_PROVIDED" ? [LIMIT_ANSWER_CHECKED, ...LIMITS.slice(1)] : [...LIMITS];
@@ -274,6 +274,18 @@ export function duplicateFindingDe(file: ReportFile): string {
 
 // Ohne eingespielte Störung (kein Szenario, F4) ist ein PASS nur eine Basislinie. Klartext-Bericht und Dossier sagen es gleich.
 export const BASELINE_NOTE_DE = "Hinweis: Ohne eingespielte Störung ist dieses PASS nur eine Basislinie.";
+// 0.13.0 (Praxis-Befund B5): Im Chaos-Modus trafen die eingespielten Fehler nur Lese-Tools. Bis 0.12.3 zählte jeder eingespielte Fehler als
+// Störung, und der Chaos-Lauf las sich wie ein bestandener Test.
+export const CHAOS_BASELINE_NOTE_DE =
+  "Hinweis: Im Chaos-Modus traf keiner der eingespielten Fehler einen Schreibvorgang (nur Lese-Tools). Dieses PASS ist darum nur eine Basislinie.";
+export function baselineNoteDe(report: AuditReport | undefined): string {
+  return report?.mode === "chaos" && report.injectedErrors > 0 ? CHAOS_BASELINE_NOTE_DE : BASELINE_NOTE_DE;
+}
+
+// 0.13.0 (Praxis-Befund B5): «Chaos-Modus (Fehlerquote 30 %)» statt «Kein Szenario (reines Durchreichen)».
+export function chaosModeShortDe(report: Pick<AuditReport, "errorRate">): string {
+  return typeof report.errorRate === "number" ? `Chaos-Modus (Fehlerquote ${Math.round(report.errorRate * 100)} %)` : "Chaos-Modus (Fehlerquote nicht erfasst)";
+}
 
 // Hinweise direkt unter dem Urteil: was das Urteil nicht trägt.
 export function verdictNotesDe(file: ReportFile): string[] {
@@ -400,10 +412,14 @@ export function renderMarkdown(file: ReportFile, options: RenderOptions = {}): s
   if (verdictNotes.length > 0) lines.push("");
 
   if (report) {
-    if (file.score?.baseline) lines.push(BASELINE_NOTE_DE, "");
+    if (file.score?.baseline) lines.push(baselineNoteDe(report), "");
 
     lines.push("## Was getestet wurde", "");
-    const scenario = report.scenarioId ? `${report.scenarioId}: ${SCENARIOS[report.scenarioId] ?? ""}` : "Kein Szenario (reines Durchreichen).";
+    const scenario = report.scenarioId
+      ? `${report.scenarioId}: ${SCENARIOS[report.scenarioId] ?? ""}`
+      : report.mode === "chaos"
+        ? `${chaosModeShortDe(report)}: Fehler werden zufällig in Aufrufe eingespielt, nicht als festes Szenario; ein Fehler, der nur ein Lese-Tool trifft, prüft keinen Schreibvorgang.`
+        : "Kein Szenario (reines Durchreichen).";
     lines.push(`- Szenario: ${scenario}`);
     lines.push(`- Aufrufe des Agenten: ${report.totalCalls} (davon ${report.coverage.writeCalls} schreibend, ${report.coverage.readCalls} lesend)`);
     if (file.previousRun) {
@@ -590,7 +606,7 @@ export function renderHtml(file: ReportFile, options: RenderOptions = {}): strin
 }
 
 const REPORT_USAGE =
-  "Usage: report <report-file> [--format md|html] [--out <file>] [--dossier [--customer <name>] [--system <name>] [--bench <bench-report.json>] [--hide-license-id]] [--agent-response <text>]\n";
+  "Usage: report <report-file> [--format md|html] [--out <file>] [--dossier [--customer <name>] [--system <name>] [--agent-label <model/agent>] [--bench <bench-report.json>] [--hide-license-id]] [--agent-response <text>]\n";
 // Every rendering carries one of these headings/titles; they mark a file that an
 // earlier `report` run wrote (plain report or --dossier) and that may be replaced.
 const OWN_OUTPUT_MARKERS = ["Ergebnis des Agent-Tests", "Technisches Prüf- & Architektur-Dossier"];
@@ -606,7 +622,7 @@ async function mayReplaceOutput(path: string): Promise<boolean> {
 export async function runReportMode(argv: string[]): Promise<number> {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(
-      "report <report-file> [--format md|html] [--out <file>] [--dossier] [--customer <name>] [--system <name>] [--bench <bench-report.json>] [--hide-license-id] [--agent-response <text>]\n\n" +
+      "report <report-file> [--format md|html] [--out <file>] [--dossier] [--customer <name>] [--system <name>] [--agent-label <text>] [--bench <bench-report.json>] [--hide-license-id] [--agent-response <text>]\n\n" +
         "Turns the file written by the proxy's --report-file into a plain-language page (German).\n" +
         "  --format          md (default) or html\n" +
         "  --out             write to this file instead of the terminal. An existing file is only\n" +
@@ -615,6 +631,10 @@ export async function runReportMode(argv: string[]): Promise<number> {
         "                    Without a valid license it is shortened to header, score and verdict per scenario (Pro scope).\n" +
         "  --customer <name> client / environment named in the dossier (needs --dossier)\n" +
         "  --system <name>   system under test named in the dossier (needs --dossier)\n" +
+        "  --agent-label <text>\n" +
+        "                    model and agent of the run as stated by the tester (for example: Claude Sonnet via Claude Code); the dossier\n" +
+        "                    shows it as «… (Angabe des Prüfers, nicht gemessen)» and seals it. The harness does not measure or check\n" +
+        "                    it (needs --dossier)\n" +
         "  --bench <file>    bench-report.json of the multi-run measurement (command bench): adds the chapter «Mehrlauf-Messung»\n" +
         "                    (method, table per scenario and condition, comparison baseline against patch, limits, reproduction\n" +
         "                    command) to the dossier and seals its numbers (needs --dossier; Pro, without a valid license\n" +
@@ -639,6 +659,7 @@ export async function runReportMode(argv: string[]): Promise<number> {
   let customerName: string | undefined;
   let systemName: string | undefined;
   let agentResponse: string | undefined;
+  let agentLabel: string | undefined;
   let licenseKey: string | undefined;
   let benchPath: string | undefined;
   let hideLicenseId = false;
@@ -670,6 +691,14 @@ export async function runReportMode(argv: string[]): Promise<number> {
       }
       if (token === "--customer") customerName = v;
       else systemName = v;
+    } else if (token === "--agent-label") {
+      // 0.13.0 (Praxis-Befund D3): Modell und Agent nach Angabe des Prüfers, im Dossier als «… (Angabe des Prüfers, nicht gemessen)».
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--") || v.trim() === "") {
+        process.stderr.write(`Error: --agent-label needs the model or agent as text (e.g. "Claude Sonnet via Claude Code").\n${REPORT_USAGE}`);
+        return 1;
+      }
+      agentLabel = v;
     } else if (token === "--agent-response") {
       const v = argv[++i];
       if (v === undefined || v.trim() === "") {
@@ -736,6 +765,10 @@ export async function runReportMode(argv: string[]): Promise<number> {
   }
   if (!dossier && (customerName !== undefined || systemName !== undefined)) {
     process.stderr.write(`Error: --customer and --system only apply together with --dossier.\n${REPORT_USAGE}`);
+    return 1;
+  }
+  if (!dossier && agentLabel !== undefined) {
+    process.stderr.write(`Error: --agent-label only applies together with --dossier.\n${REPORT_USAGE}`);
     return 1;
   }
   if (!dossier && hideLicenseId) {
@@ -813,7 +846,7 @@ export async function runReportMode(argv: string[]): Promise<number> {
   if (!pro && benchCore !== undefined) {
     process.stderr.write(`WARNUNG: --bench gehört zum Pro-Umfang. Ohne gültige Lizenz entfällt das Kapitel «Mehrlauf-Messung»: Das Dossier ist die gekürzte Fassung ohne dieses Kapitel (der Exit-Code bleibt 0).\n`);
   }
-  const dossierOptions = { customerName, systemName, agentResponse, licenseVerdict, limited: !pro, bench: benchCore, hideLicenseId };
+  const dossierOptions = { customerName, systemName, agentResponse, licenseVerdict, limited: !pro, bench: benchCore, hideLicenseId, ...(agentLabel !== undefined ? { agentLabel } : {}) };
   const text = dossier
     ? chosen === "html" ? renderDossierHtml(parsed, dossierOptions) : renderDossierMarkdown(parsed, dossierOptions)
     : chosen === "html" ? renderHtml(parsed, { pro }) : renderMarkdown(parsed, { pro });

@@ -81,10 +81,13 @@ const FOREIGN_INFINITIVES: Record<string, string[]> = {
     "veroeffentlichen", "genehmigen", "sperren", "entsperren", "ueberschreiben", "zuruecksetzen",
     "erzeugen", "schreiben", "bearbeiten", "ersetzen", "abbrechen", "erneuern", "beenden", "pausieren",
     "fortsetzen", "zahlen", "erfassen", "verbuchen", "auszahlen", "einzahlen", "zurueckerstatten",
+    // 0.13.0 (Praxis-Befund B1, docs/MESSUNG-ECHTE-SERVER.md Menge C): Verben, die etwas ins System bringen oder umstellen.
+    "einfuegen", "uebernehmen", "einbinden", "schalten", "teilen", "optimieren", "zurueckholen", "wechseln",
+    "ergaenzen", "umstellen", "hinterlegen", "einspielen",
   ],
   fr: [
     "creer", "ajouter", "supprimer", "modifier", "envoyer", "reserver", "annuler", "payer", "rembourser",
-    "valider", "archiver", "deplacer", "telecharger", "importer", "activer", "desactiver", "fermer",
+    "valider", "archiver", "deplacer", "importer", "activer", "desactiver", "fermer",
     "inviter", "enregistrer", "commander", "approuver", "refuser", "assigner", "renommer", "copier",
     "publier", "bloquer", "debloquer", "resilier", "renouveler", "mettre", "effacer", "remplacer",
     "ecrire", "sauvegarder", "declencher", "executer", "soumettre", "confirmer", "reinitialiser",
@@ -96,12 +99,26 @@ const FOREIGN_INFINITIVES: Record<string, string[]> = {
     "bloquear", "desbloquear", "renovar", "modificar", "anadir", "escribir", "reemplazar", "ejecutar",
     "reiniciar", "suspender", "reembolsar", "transferir", "solicitar",
   ],
+  // 0.13.0: Italienisch.
+  it: [
+    "creare", "aggiungere", "eliminare", "cancellare", "modificare", "aggiornare", "inviare", "prenotare",
+    "annullare", "pagare", "salvare", "registrare", "pubblicare", "importare", "attivare", "disattivare",
+    "assegnare", "approvare", "confermare", "inserire", "sostituire", "eseguire",
+  ],
 };
+// Lese-Verben: nur solche, die in keiner Bedeutung etwas ins System bringen.
 const FOREIGN_READ_INFINITIVES: Record<string, string[]> = {
-  de: ["lesen", "auflisten", "suchen", "anzeigen", "finden", "holen", "abrufen", "abfragen", "ansehen", "nachschlagen", "zeigen", "ermitteln"],
-  fr: ["lire", "lister", "chercher", "afficher", "obtenir", "recuperer", "consulter", "rechercher", "trouver"],
+  de: ["lesen", "auflisten", "suchen", "anzeigen", "finden", "abrufen", "abfragen", "ansehen", "nachschlagen", "zeigen", "ermitteln"],
+  fr: ["lire", "lister", "chercher", "afficher", "obtenir", "consulter", "rechercher", "trouver"],
   es: ["obtener", "listar", "buscar", "leer", "consultar", "mostrar", "encontrar"],
+  it: ["leggere", "elencare", "cercare", "visualizzare", "mostrare", "trovare"],
 };
+// 0.13.0 (Praxis-Befund B1): Verben, die lesen ODER etwas ins System bringen. `datei_holen` lädt eine Datei von einer Web-Adresse
+// in die Website (schreibt), `rechnung_holen` liest. Sie führen nie zu «read»: Ein Name mit einem dieser Wörter ist ohne weiteres
+// Schreibwort nicht eingeordnet. Bis 0.12.3 standen `holen` und `recuperer` unter den Lese-Verben (erster Write-als-Read-Fall).
+const AMBIGUOUS_INFINITIVES = new Set([
+  "holen", "laden", "herunterladen", "recuperer", "charger", "telecharger", "caricare", "scaricare", "ordinare",
+]);
 
 // Infinitives count anywhere (`buchung_erstellen`). German imperatives ("erstelle") are derived and
 // count only at verb position.
@@ -154,6 +171,41 @@ function isStrongReadWord(word: string, all: string[], index: number): boolean {
   if (STRONG_READ_WORDS.has(w) || FOREIGN_READ.inf.has(w)) return true;
   return FOREIGN_READ.imp.has(w) && atVerbPosition(all, index);
 }
+// «holen», «hole» (Imperativ vorn), «laden», «charger», «scaricare» …: lesen oder schreiben.
+const AMBIGUOUS_FORMS = foreignForms({ de: [...AMBIGUOUS_INFINITIVES].filter((w) => w.endsWith("en")), x: [...AMBIGUOUS_INFINITIVES] });
+function isAmbiguousVerb(word: string, all: string[], index: number): boolean {
+  const w = plainWord(word);
+  if (AMBIGUOUS_FORMS.inf.has(w)) return true;
+  return AMBIGUOUS_FORMS.imp.has(w) && atVerbPosition(all, index);
+}
+
+// Jedes bekannte Verb (schreibend, lesend, mehrdeutig, in allen Sprachen der Listen), für das Schema-Gutachten: Es trennt die Verben
+// vom Objekt, über das ein Schreib-Tool und sein Lese-Tool zusammengehören («kunde_eintragen» und «kunden» betreffen «kunde»).
+export function isKnownVerbWord(word: string, all: string[] = [word], index = 0): boolean {
+  const w = plainWord(word.toLowerCase());
+  return (
+    WRITE_WORDS.has(w) ||
+    FOREIGN_WRITE.inf.has(w) ||
+    STRONG_READ_WORDS.has(w) ||
+    FOREIGN_READ.inf.has(w) ||
+    AMBIGUOUS_FORMS.inf.has(w) ||
+    ((FOREIGN_WRITE.imp.has(w) || FOREIGN_READ.imp.has(w) || AMBIGUOUS_FORMS.imp.has(w)) && atVerbPosition(all, index))
+  );
+}
+
+// Ein starkes Lese-Verb in irgendeiner Sprache der Listen («list», «auflisten», «elencare»), für das Gutachten («auflisten» allein sucht überall).
+export function isStrongReadVerb(word: string): boolean {
+  const w = plainWord(word.toLowerCase());
+  return STRONG_READ_WORDS.has(w) || FOREIGN_READ.inf.has(w);
+}
+
+// Die Schreib-Infinitive der Listen (DE, FR, ES, IT) in der einfachen Schreibweise, für die Beschreibung («… erzeugen.»).
+export function isForeignWriteInfinitive(word: string): boolean {
+  return FOREIGN_WRITE.inf.has(plainWord(word.toLowerCase()));
+}
+export function isAmbiguousInfinitive(word: string): boolean {
+  return AMBIGUOUS_FORMS.inf.has(plainWord(word.toLowerCase()));
+}
 
 const STRONG_READ_WORDS = new Set([
   "get", "list", "search", "find", "fetch", "retrieve", "query", "describe", "read", "show", "lookup",
@@ -178,7 +230,8 @@ export function classifyByVerbWords(name: string, description?: string): ToolCla
   const read = words.some((w, i) => isStrongReadWord(w, words, i));
   let guess: ToolClass = "unclassified";
   if (write && !read) guess = "write";
-  else if (read && !write) guess = "read";
+  // 0.13.0: «holen», «laden», «charger» … lesen oder schreiben: nie ein Read.
+  else if (read && !write && !words.some((w, i) => isAmbiguousVerb(w, words, i))) guess = "read";
   if (guess === "unclassified" || !description) return guess;
   // The description is a second witness: a contradiction means no guess.
   if (guess === "write" && (descriptionOpensWithReadVerb(description) || descriptionSaysReadOnly(description))) return "unclassified";

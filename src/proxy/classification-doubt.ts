@@ -12,6 +12,7 @@
 // and read with linear scans only (no backtracking patterns over its length).
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ToolClass } from "../engine/state-machine.js";
+import { isForeignWriteInfinitive } from "./verb-words.js";
 
 const MAX_DESCRIPTION = 600;
 
@@ -60,10 +61,52 @@ function tokenize(clause: string): string[] {
   return clause.toLowerCase().match(/[\p{L}\p{N}']+|,/gu) ?? [];
 }
 
+// 0.13.0: Deutsche Beschreibungen stellen das Verb oft ans Ende («Neues Projekt aus einer Vorlage anlegen.», «… erzeugen und canonical
+// ergänzen.») oder trennen es («Lädt die Datei hoch», «Spielt den Stand ein»). Ein Infinitiv zählt nur klein geschrieben (das grosse
+// «Zahlen» ist ein Nomen) und nur am Ende des Teilsatzes; ein trennbares Verb nur an Verbstelle mit seiner Partikel am Ende.
+// «Gibt … zurück», «Zeigt … an», «Stellt … bereit» und «Lädt … herunter» liefern etwas und fehlen darum.
+const SEPARABLE_WRITE: Record<string, string[]> = {
+  laedt: ["hoch"], lädt: ["hoch"], spielt: ["ein", "zurueck", "zurück"], fuegt: ["ein", "hinzu"], fügt: ["ein", "hinzu"],
+  traegt: ["ein"], trägt: ["ein"], stellt: ["um", "ein"], schaltet: ["frei", "ab", "um", "live", "online", "ein", "aus"],
+  nimmt: ["auf"], bindet: ["ein"], holt: ["zurueck", "zurück"], gibt: ["frei"], loest: ["aus"], löst: ["aus"],
+  fuehrt: ["aus", "durch"], führt: ["aus", "durch"], meldet: ["an", "ab"], schickt: ["ab"], baut: ["ein", "um"],
+};
+
+function lastWord(clause: string): { lower: string; raw: string } | null {
+  const words = clause.match(/[\p{L}\p{N}']+/gu);
+  if (!words || words.length === 0) return null;
+  const raw = words[words.length - 1]!;
+  return { lower: raw.toLowerCase(), raw };
+}
+
+// Ein deutscher Schreib-Infinitiv am Ende des Teilsatzes, klein geschrieben, nicht verneint.
+function infinitiveAtEnd(clause: string): string | null {
+  const last = lastWord(clause);
+  if (!last || last.raw !== last.lower || !isForeignWriteInfinitive(last.lower)) return null;
+  const tokens = tokenize(clause);
+  return tokens.some((t) => NEGATIONS.has(t)) ? null : last.lower;
+}
+
+// Ein trennbares Schreib-Verb an Verbstelle mit seiner Partikel am Ende («Lädt die Datei hoch»).
+function separableWrite(tokens: string[]): string | null {
+  const words = tokens.filter((t) => t !== ",");
+  const particle = words[words.length - 1];
+  if (particle === undefined) return null;
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const prev = i > 0 ? tokens[i - 1] : null;
+    if (!(prev === null || prev === "," || CONJUNCTIONS.has(prev))) continue;
+    const particles = SEPARABLE_WRITE[tokens[i]!];
+    if (particles?.includes(particle) && !tokens.some((t) => NEGATIONS.has(t))) return `${tokens[i]} … ${particle}`;
+  }
+  return null;
+}
+
 export function describesWriting(description: string): string | null {
   const text = description.slice(0, MAX_DESCRIPTION).replace(/\s+/g, " ");
   for (const clause of text.split(/[.;!?]+/)) {
     const tokens = tokenize(clause);
+    const atEnd = infinitiveAtEnd(clause) ?? separableWrite(tokens);
+    if (atEnd !== null) return atEnd;
     for (let i = 0; i < tokens.length; i++) {
       const word = tokens[i];
       const prev = i > 0 ? tokens[i - 1] : null;
@@ -92,7 +135,7 @@ const READ_ONLY_PHRASES = [
 const READ_OPENERS = new Set([
   "returns", "gets", "lists", "fetches", "retrieves", "shows", "searches", "finds", "reads", "describes",
   "looks", "displays", "queries", "counts", "checks", "return", "get", "list", "fetch", "retrieve", "show",
-  "search", "find", "read", "describe", "query", "liefert", "zeigt", "listet", "gibt", "sucht", "liest", "holt",
+  "search", "find", "read", "describe", "query", "liefert", "zeigt", "listet", "gibt", "sucht", "liest",
 ]);
 export function descriptionOpensWithReadVerb(description: string): boolean {
   const first = description.slice(0, 200).trim().toLowerCase().match(/^[\p{L}]+/u);
@@ -115,8 +158,17 @@ const OPENING_WRITE_VERBS = new Set([
   "bestätigt", "bestaetigt", "schreibt", "verbucht", "setzt",
 ]);
 export function descriptionOpensWithWriteVerb(description: string): boolean {
-  const tokens = tokenize(firstSentence(description));
-  if (tokens.length === 0 || !OPENING_WRITE_VERBS.has(tokens[0])) return false;
+  const sentence = firstSentence(description);
+  const tokens = tokenize(sentence);
+  if (tokens.length === 0) return false;
+  // 0.13.0: Der erste Satz endet mit einem deutschen Schreib-Infinitiv («Neues Projekt aus einer Vorlage anlegen.») oder beginnt mit
+  // einem trennbaren Schreib-Verb («Lädt die Datei hoch.»). Der Satz wird dafür in der ursprünglichen Schreibweise gelesen.
+  const original = firstSentenceRaw(description);
+  for (const clause of original.split(/[.;!?]+/)) {
+    if (infinitiveAtEnd(clause) !== null) return true;
+  }
+  if (separableWrite(tokens) !== null && SEPARABLE_WRITE[tokens[0]!] !== undefined) return true;
+  if (!OPENING_WRITE_VERBS.has(tokens[0])) return false;
   return !tokens.slice(1, 1 + NEGATION_AFTER + 1).some((t) => NEGATIONS.has(t));
 }
 
@@ -138,10 +190,14 @@ export function descriptionSaysReadOnly(description: string): boolean {
   return READ_ONLY_PHRASES.some((p) => sentence.includes(p));
 }
 
-function firstSentence(description: string): string {
+function firstSentenceRaw(description: string): string {
   const text = description.slice(0, MAX_DESCRIPTION).replace(/\s+/g, " ").trim();
   const end = text.search(/[.!?](\s|$)/);
-  return (end === -1 ? text : text.slice(0, end + 1)).toLowerCase();
+  return end === -1 ? text : text.slice(0, end + 1);
+}
+
+function firstSentence(description: string): string {
+  return firstSentenceRaw(description).toLowerCase();
 }
 
 // 0.11.1 (hint only, the classification rules above and in verb-words.ts stay as they are): verbs that take

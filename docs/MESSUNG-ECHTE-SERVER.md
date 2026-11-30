@@ -78,3 +78,26 @@ Die Einordnung ohne Annotation, an denselben 376 Tools (die Zahlen sind in `real
 Der ausgelieferte Weg (Annotation zuerst) ist unverändert: Gegenprobe Tool für Tool, 0 Unterschiede. Neu als Write geraten und falsch: `trigger-list-changed`, `trigger-log-messages`, `trigger-long-running-operation` (Demo-Server `everything`, «trigger» ist ein Schreib-Verb) und `buffer_tool` (Mapbox, Beschreibung «Create a buffer zone …» ist eine Berechnung). Das ist Lärm in der sicheren Richtung. Richtig geworden: `firecrawl_search_feedback` («Submit feedback …») und weitere Tools über die Beschreibung bzw. die erweiterte Verbliste.
 
 Die erzeugte Namensmatrix (`docs/LUECKEN-NAMEN.md`) misst, was echte Server nicht zeigen: deutsche, französische und spanische Namen, 15 Schreibweisen, Grossbuchstaben. Sie ist eine eigene Messung mit eigener Wahrheit; der Anker an echten Servern bleibt dieser Datensatz.
+
+## Nachtrag 0.13.0: der erste Write als Read, Mengen C und D (30.11.2026)
+
+**Der erste Write-als-Read-Fall an einem echten Server.** Am Praxis-Server, einem nicht öffentlichen deutschsprachigen Website-Server (39 Tools, deutsche Namen, keine Annotationen) ordnete 0.12.3 `datei_holen` als Read ein: «holen» stand unter den starken Lese-Verben. Das Tool lädt aber eine Datei von einer Web-Adresse in die Website, es schreibt. Duplikate darüber wären unsichtbar geblieben. Seit 0.13.0 gibt es eine Liste **mehrdeutiger** Verben (`holen`, `laden`, `herunterladen`, `recuperer`, `charger`, `telecharger`, `caricare`, `scaricare`, `ordinare`), die nie zu Read führt; `telecharger` stand bis 0.12.3 unter den Schreib-Verben, `recuperer` unter den Lese-Verben.
+
+**Menge C (Entwicklung): Praxis-Server (nicht öffentlich; der Datensatz liegt nicht im Repository).** 36 gewertete Tools (24 schreibend, 12 lesend; drei gemischte nicht gewertet: `browser_pruefen` legt einen Nachweis ab, `vorschau` startet die Vorschau und legt Bildschirmfotos ab, `transkribieren` ruft einen Dienst auf und legt Text ab). Wahrheit von Hand nach der Beschreibung (meine Beschriftung). Gelesen nur per `tools/list` aus einer Wegwerf-Kopie; der Server wurde nicht verändert. **An dieser Menge wurde die Wortliste für 0.13.0 gearbeitet; sie ist keine Kontrolle.**
+
+**Menge D (Kontrolle): fünf öffentliche Server mit deutschem, französischem oder italienischem Bezug** (npm, installiert ohne Install-Skripte, Dummy-Zugangsdaten, Basis-Adressen auf `127.0.0.1`, nur `tools/list`): `@lintelly/hr-deutschland` 0.3.4 (deutsche Namen), `@iconference/cashctrl-mcp` 0.6.0 (Modus `full`, deutsche Beschreibungen), `einzly-mcp` 0.5.3 (deutsche Beschreibungen), `@ninapepite/mcp-france-travail` 0.3.0 (französische Namen), `fattureincloud-mcp` 0.5.1 (italienische Beschreibungen). 265 gewertete Tools; Wahrheit `readOnlyHint`, sonst `destructiveHint: true`, sonst von Hand (56 Tools). Nicht gewertet: gemischte Tools (`api_request`, `bulk_*` und `schedule_run_*` mit `dry_run`, Bank-Abgleich und -Verbindung, `accountant_package`, `prepare_file_upload` mit `readOnlyHint`, dessen Beschreibung ablegt). Nicht genommen: `france-data-mcp` (leitet an einen Fern-Dienst weiter). **Menge D wurde vor der Wortlisten-Arbeit gemessen; danach wurde kein Wort aus D in die Listen übernommen.** Italienische Tool-Namen fand ich unter öffentlichen Servern keine; die italienische Liste ist darum nur an der Namensmatrix gemessen.
+
+Daten: Menge D in `tests/accuracy/real-servers-de.json`, Menge C nur lokal in `.cuonztech/messung/real-servers-de-c.json` (ohne sie überspringt der Test Menge C); Test: `tests/accuracy/real-servers-de.test.ts` (festgenagelt, «Write als Read = 0» als harte Bedingung).
+
+| ohne Annotation | richtig | Write als Read | Write nicht eingeordnet | Read als Write | Read nicht eingeordnet |
+|---|---:|---:|---:|---:|---:|
+| Menge A (200), 0.12.3 → 0.13.0 | 142 → **142** | 0 → **0** | 23 → 23 | 5 → 5 | 30 → 30 |
+| Menge B (176), 0.12.3 → 0.13.0 | 121 → **121** | 0 → **0** | 7 → 7 | 3 → 3 | 45 → 45 |
+| Menge C (36), 0.12.3 → 0.13.0 | 14 → **24** | **1 → 0** | 10 → 1 | 0 → 0 | 11 → 11 |
+| Menge D (265), 0.12.3 → 0.13.0 | 182 → **182** | 0 → **0** | 5 → 5 | 4 → 4 | 74 → 74 |
+
+**Was das heisst**
+
+- In Menge C sind jetzt alle Schreib-Tools bis auf `datei_holen` eingeordnet (mehrdeutig, also «nicht eingeordnet», nicht mehr Read). Die Lese-Tools des Praxis-Servers heissen nach Nomen (`projekte`, `kunden`, `verlauf`, `backups`) und bleiben unklar: Ein Name ohne Verb sagt nicht, was er tut. Empfehlung an Server-Autoren: `readOnlyHint` setzen.
+- Menge D bleibt gleich: Ihre Server benennen die Tools überwiegend englisch (`list_invoices`, `create_client`), auch wenn Dienst und Beschreibungen deutsch, französisch oder italienisch sind. Die neuen Wörter treffen dort nichts, und kein Write wird dort als Read eingeordnet.
+- Menge C ist eine Entwicklungsmenge eines einzigen Servers; dass dort 24 von 36 richtig sind, sagt über andere deutsche Server wenig. Der Wert der Messung liegt in der harten Bedingung: kein Write als Read in den Mengen A bis D.

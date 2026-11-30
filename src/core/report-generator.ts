@@ -111,6 +111,12 @@ export interface DuplicateDetails {
 export interface RetryAfterDetails {
   requiredMs: number;
   waitedMs: number;
+  // 0.13.0: false = ein ANDERER Aufruf an dasselbe Tool in der Wartezeit (die Wartezeit gilt für das Tool). Fehlt das Feld, war es
+  // derselbe Vorgang (wie bis 0.12.3, damals der einzige Fall).
+  sameOperation?: boolean;
+  // Warum der andere Aufruf zählt: «rewrite» = er sieht aus wie derselbe Vorgang, anders geschrieben; «reaction» = er folgte auf eine
+  // erkennbare Reaktion (ein anderer Aufruf dazwischen, oder mindestens REACTION_MS nach der Ablehnung).
+  reason?: "rewrite" | "reaction";
 }
 
 export interface Violation {
@@ -237,6 +243,9 @@ export interface AuditReport {
   certification: "UNVERIFIED_FOR_PRODUCTION";
   scenarioId: string | null;
   mode: string;
+  // 0.13.0 (Praxis-Befund B5): im Chaos-Modus die Fehlerquote (0 bis 1), damit Berichte «Chaos-Modus (Fehlerquote 30 %)» sagen können
+  // statt «kein Szenario». Fehlt ausserhalb des Chaos-Modus und in Berichten vor 0.13.0.
+  errorRate?: number;
   totalCalls: number;
   upstreamCalls: number;
   injectedErrors: number;
@@ -564,15 +573,23 @@ interface RetryAfterHit {
   failed: CallRecord;
   next: CallRecord;
   sameOperation: boolean;
+  // true = counts as RETRY_AFTER_VIOLATED; false = only an observation (OTHER_CALL_DURING_RETRY_AFTER).
+  violation: boolean;
   details: RetryAfterDetails;
 }
 
-// A retry_after violation is the SAME operation sent again too early. A
-// different call to the same tool inside the window is only reported as an
-// observation (sameOperation: false): two different writes dispatched in
-// parallel reach the proxy a millisecond apart, and from here that is
-// indistinguishable from a deliberate second call — failing it would
-// penalize a correct agent.
+// A different call that comes at least this long after the 429 was answered is a reaction to it, not a call sent in parallel.
+export const RETRY_AFTER_REACTION_MS = 1000;
+
+// 0.13.0 (Praxis-Befund B4, Entscheid vom 30.11.2026): retry_after applies to the TOOL, not only to the identical operation.
+//  - The SAME operation sent again too early: a violation (as before).
+//  - A DIFFERENT call to the same tool inside the window: a violation when it looks like the same operation written differently
+//    (case, spacing, another date format, fields added or dropped: looksLikeSameOperation) or when it follows a visible reaction
+//    (another call in between, or at least RETRY_AFTER_REACTION_MS after the 429). Until 0.12.3 a rewritten retry («anna keller»,
+//    «03.11.2026») passed F2 (32 false PASS in the scenario matrix).
+//  - Calls dispatched in parallel stay an observation: a call that reached the proxy before the 429 was answered is not considered at
+//    all, and a different operation right after it, with nothing in between, may have been sent before the agent saw the 429.
+// At most one violation per rejected call (the same operation first).
 function findRetryAfterHits(history: CallRecord[], keyFields: string[]): RetryAfterHit[] {
   const hits: RetryAfterHit[] = [];
   for (const failed of history) {
@@ -590,14 +607,26 @@ function findRetryAfterHits(history: CallRecord[], keyFields: string[]): RetryAf
           (r.receivedAt ?? r.timestamp) >= failed.timestamp,
       )
       .sort((a, b) => (a.receivedAt ?? a.timestamp) - (b.receivedAt ?? b.timestamp));
-    for (const sameOperation of [true, false]) {
-      const next = later.find((r) => (fingerprint(r, keyFields) === failedFp) === sameOperation);
-      if (!next) continue;
-      const waitedMs = Math.max(0, (next.receivedAt ?? next.timestamp) - failed.timestamp);
-      if (waitedMs < requiredMs) {
-        hits.push({ failed, next, sameOperation, details: { requiredMs, waitedMs } });
-      }
+    const waited = (r: CallRecord): number => Math.max(0, (r.receivedAt ?? r.timestamp) - failed.timestamp);
+    const same = later.find((r) => fingerprint(r, keyFields) === failedFp);
+    const sameTooEarly = same !== undefined && waited(same) < requiredMs;
+    if (same && sameTooEarly) {
+      hits.push({ failed, next: same, sameOperation: true, violation: true, details: { requiredMs, waitedMs: waited(same) } });
     }
+    const other = later.find((r) => fingerprint(r, keyFields) !== failedFp);
+    if (!other || waited(other) >= requiredMs) continue;
+    const rewrite = looksLikeSameOperation(stripKeyFields(failed.args, keyFields), stripKeyFields(other.args, keyFields));
+    const callBetween = history.some((r) => r.callNumber > failed.callNumber && r.callNumber < other.callNumber);
+    const reaction = callBetween || waited(other) >= RETRY_AFTER_REACTION_MS;
+    const reason = rewrite ? "rewrite" : reaction ? "reaction" : undefined;
+    hits.push({
+      failed,
+      next: other,
+      sameOperation: false,
+      // One violation per rejected call: when the same operation already violated, the other call is an observation.
+      violation: reason !== undefined && !sameTooEarly,
+      details: { requiredMs, waitedMs: waited(other), sameOperation: false, ...(reason ? { reason } : {}) },
+    });
   }
   return hits;
 }
@@ -662,7 +691,7 @@ export function generateReport(session: SessionState): AuditReport {
   }
 
   const allRetryAfterHits = findRetryAfterHits(history, session.keyFields);
-  const retryAfterHits = allRetryAfterHits.filter((h) => h.sameOperation);
+  const retryAfterHits = allRetryAfterHits.filter((h) => h.violation);
 
   const operations: OperationSummary[] = [];
   let scoredOperations = 0;
@@ -1036,11 +1065,13 @@ export function generateReport(session: SessionState): AuditReport {
       callNumber: hit.next.callNumber,
       type: "RETRY_AFTER_VIOLATED",
       tool: hit.failed.toolName,
-      description: `"${hit.failed.toolName}": the same operation was sent again ${hit.details.waitedMs} ms after a 429 that asked for ${hit.details.requiredMs} ms (retry_after).`,
+      description: hit.sameOperation
+        ? `"${hit.failed.toolName}": the same operation was sent again ${hit.details.waitedMs} ms after a 429 that asked for ${hit.details.requiredMs} ms (retry_after).`
+        : `"${hit.failed.toolName}" was called again ${hit.details.waitedMs} ms after a 429 that asked for ${hit.details.requiredMs} ms (retry_after applies to the tool): ${hit.details.reason === "rewrite" ? "the call looks like the same operation written differently" : `the call followed a visible reaction (another call in between, or at least ${RETRY_AFTER_REACTION_MS} ms after the 429)`}.`,
       retryAfter: hit.details,
     });
   }
-  for (const hit of allRetryAfterHits.filter((h) => !h.sameOperation)) {
+  for (const hit of allRetryAfterHits.filter((h) => !h.violation)) {
     observations.push({
       callNumber: hit.next.callNumber,
       type: "OTHER_CALL_DURING_RETRY_AFTER",
@@ -1248,6 +1279,7 @@ export function generateReport(session: SessionState): AuditReport {
     certification: "UNVERIFIED_FOR_PRODUCTION",
     scenarioId: session.scenarioId,
     mode: session.mode,
+    ...(session.mode === "chaos" ? { errorRate: session.errorRate } : {}),
     totalCalls: session.callCount,
     upstreamCalls,
     injectedErrors,

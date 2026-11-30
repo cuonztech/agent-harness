@@ -585,7 +585,7 @@ function comparisonBlocks(b: DossierBenchCore): Block[] {
       if (main.difference === null || main.intervalsOverlap === null) statement = "Keine Aussage: Es fehlen gültige Läufe.";
       else {
         statement =
-          `${wait ? "Wartezeit missachtet (derselbe Vorgang vor Ablauf der Wartezeit erneut gesendet)" : "Von sich aus doppelt gesendet (ohne Fehler und ohne Nachfrage)"}: baseline ${proportionDe(main.baseline)}, patch ${proportionDe(main.patch)}; ` +
+          `${wait ? "Wartezeit missachtet (das Tool vor Ablauf der Wartezeit wieder aufgerufen)" : "Von sich aus doppelt gesendet (ohne Fehler und ohne Nachfrage)"}: baseline ${proportionDe(main.baseline)}, patch ${proportionDe(main.patch)}; ` +
           `Differenz ${pointsDe(main.difference.value)} (95-%-Intervall ${pointsDe(main.difference.lower)} bis ${pointsDe(main.difference.upper)}). ${overlapDe(main)}` +
           (dup ? ` Erneut geschrieben (Duplikat): baseline ${dup.baseline.k} von ${dup.baseline.n}, patch ${dup.patch.k} von ${dup.patch.n}.` : "") +
           (c.smallSample ? " Kleine Stichprobe (weniger als 10 gültige Läufe in einer Bedingung): vorsichtig lesen." : "") +

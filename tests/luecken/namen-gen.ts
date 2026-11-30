@@ -1,6 +1,6 @@
 // Luckensuche, Stufe 1: Namensmatrix.
 //
-// Erzeugt Tool-Namen aus Verben (EN/DE/FR/ES) x Objekten x Schreibweisen. Die Wahrheit
+// Erzeugt Tool-Namen aus Verben (EN/DE/FR/ES/IT) x Objekten x Schreibweisen. Die Wahrheit
 // (schreibt / liest) steht durch die Konstruktion fest und haengt NICHT an der Wortliste
 // des Harness (src/proxy/verb-words.ts): die Verblisten hier sind eigenstaendig geschrieben,
 // aus Alltags- und Fachvokabular (Buchung, Zahlung, Ticket, Deployment ...). Grenze: sie
@@ -9,9 +9,13 @@
 //
 // Bewusst NICHT aufgenommen: Verben, die je nach Kontext lesen oder schreiben
 // (log, export, track, sync, resolve, process, handle, manage, run ...). Sie waeren Raten.
+// 0.13.0: Eine eigene Gruppe MEHRDEUTIG (holen, laden, recuperer, telecharger, caricare ...): Diese Verben lesen oder bringen
+// etwas ins System (`datei_holen` des Praxis-Servers laedt eine Datei in die Website). Fuer sie gibt es keine Wahrheit; geprueft wird nur,
+// dass der Harness sie nie als Read einordnet. Bis 0.12.3 stand `holen` hier unter den Lese-Verben (DE), ebenso `recuperer` (FR),
+// und `telecharger` unter den Schreib-Verben (FR).
 
-export type Wahrheit = "write" | "read";
-export type Sprache = "en" | "de" | "fr" | "es";
+export type Wahrheit = "write" | "read" | "mehrdeutig";
+export type Sprache = "en" | "de" | "fr" | "es" | "it";
 
 export const WRITE_VERBEN: Record<Sprache, string[]> = {
   en: [
@@ -41,7 +45,7 @@ export const WRITE_VERBEN: Record<Sprache, string[]> = {
   ].filter((w) => w !== "buchung"),
   fr: [
     "creer", "ajouter", "supprimer", "modifier", "envoyer", "reserver", "annuler", "payer",
-    "rembourser", "valider", "archiver", "deplacer", "telecharger", "importer", "activer",
+    "rembourser", "valider", "archiver", "deplacer", "importer", "activer",
     "desactiver", "fermer", "inviter", "enregistrer", "commander", "approuver", "refuser",
     "assigner", "renommer", "copier", "publier", "bloquer", "debloquer", "resilier", "renouveler",
   ],
@@ -50,6 +54,13 @@ export const WRITE_VERBEN: Record<Sprache, string[]> = {
     "pagar", "aprobar", "rechazar", "asignar", "archivar", "mover", "subir", "importar",
     "activar", "desactivar", "cerrar", "invitar", "registrar", "pedir", "guardar", "confirmar",
     "renombrar", "copiar", "publicar", "bloquear", "desbloquear", "renovar",
+  ],
+  // 0.13.0: die Liste des Plans und zehn weitere Alltagsverben, die die Wortliste des Harness nicht kennt (zeigt Luecken).
+  it: [
+    "creare", "aggiungere", "eliminare", "cancellare", "modificare", "aggiornare", "inviare", "prenotare",
+    "annullare", "pagare", "salvare", "registrare", "pubblicare", "importare", "attivare", "disattivare",
+    "assegnare", "approvare", "confermare", "inserire", "sostituire", "eseguire",
+    "rimuovere", "archiviare", "spostare", "rinominare", "copiare", "chiudere", "rimborsare", "bloccare", "sbloccare", "rinnovare",
   ],
 };
 
@@ -61,17 +72,25 @@ export const READ_VERBEN: Record<Sprache, string[]> = {
     "locate", "enumerate", "lookup", "load", "open",
   ],
   de: [
-    "lesen", "abrufen", "auflisten", "suchen", "anzeigen", "finden", "holen", "zeigen", "ermitteln",
+    "lesen", "abrufen", "auflisten", "suchen", "anzeigen", "finden", "zeigen", "ermitteln",
     "pruefen", "abfragen", "zaehlen", "ansehen", "ausgeben", "berechnen", "vergleichen", "nachschlagen",
   ],
   fr: [
-    "lire", "lister", "chercher", "afficher", "obtenir", "recuperer", "consulter", "rechercher",
+    "lire", "lister", "chercher", "afficher", "obtenir", "consulter", "rechercher",
     "trouver", "compter", "verifier", "decrire", "comparer", "calculer",
   ],
   es: [
     "obtener", "listar", "buscar", "leer", "consultar", "mostrar", "encontrar", "contar",
     "verificar", "describir", "comparar", "calcular", "ver",
   ],
+  it: ["leggere", "elencare", "cercare", "visualizzare", "mostrare", "trovare", "ottenere", "consultare", "contare", "verificare"],
+};
+
+// 0.13.0: lesen oder schreiben, je nach Tool. Keine Wahrheit; der Harness darf sie nie als Read einordnen.
+export const MEHRDEUTIG_VERBEN: Partial<Record<Sprache, string[]>> = {
+  de: ["holen", "laden", "herunterladen"],
+  fr: ["recuperer", "charger", "telecharger"],
+  it: ["caricare", "scaricare", "ordinare"],
 };
 
 // Objekte je Sprache (damit deutsche Namen deutsch bleiben).
@@ -80,6 +99,7 @@ export const OBJEKTE: Record<Sprache, string[]> = {
   de: ["buchung", "bestellung", "benutzer", "rechnung", "ticket", "kunde", "zahlung", "nachricht", "datei", "seite", "eintrag", "abo", "geraet", "aufgabe", "bericht", "sendung", "konto"],
   fr: ["reservation", "commande", "utilisateur", "facture", "ticket", "client", "paiement", "message", "fichier", "page", "enregistrement", "abonnement", "appareil", "tache", "rapport", "compte"],
   es: ["reserva", "pedido", "usuario", "factura", "ticket", "cliente", "pago", "mensaje", "archivo", "pagina", "registro", "suscripcion", "dispositivo", "tarea", "informe", "cuenta"],
+  it: ["prenotazione", "ordine", "utente", "fattura", "ticket", "cliente", "pagamento", "messaggio", "file", "pagina", "documento", "abbonamento", "dispositivo", "attivita", "rapporto", "conto"],
 };
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -119,10 +139,12 @@ export type Beschreibung = "keine" | "passend" | "neutral";
 /** Beschreibungstexte: passend (sagt dasselbe wie die Wahrheit) und neutral (sagt nichts). */
 export function beschreibung(art: Beschreibung, wahrheit: Wahrheit, sprache: Sprache, objekt: string): string | undefined {
   if (art === "keine") return undefined;
+  if (wahrheit === "mehrdeutig") return `Tool fuer ${objekt}.`;
   if (art === "neutral") return `Tool fuer ${objekt}.`;
   if (sprache === "de") return wahrheit === "write" ? `Aendert oder legt ${objekt} an.` : `Liefert ${objekt} zurueck.`;
   if (sprache === "fr") return wahrheit === "write" ? `Modifie ou cree ${objekt}.` : `Retourne ${objekt}.`;
   if (sprache === "es") return wahrheit === "write" ? `Modifica o crea ${objekt}.` : `Devuelve ${objekt}.`;
+  if (sprache === "it") return wahrheit === "write" ? `Modifica o crea ${objekt}.` : `Restituisce ${objekt}.`;
   return wahrheit === "write" ? `Creates or modifies the ${objekt}.` : `Returns the ${objekt}.`;
 }
 
@@ -147,14 +169,15 @@ export interface Probenmenge {
  */
 export function matrix(beschr: Beschreibung[] = ["keine", "passend", "neutral"]): NameFall[] {
   const out: NameFall[] = [];
-  for (const wahrheit of ["write", "read"] as const) {
-    const verben = wahrheit === "write" ? WRITE_VERBEN : READ_VERBEN;
+  for (const wahrheit of ["write", "read", "mehrdeutig"] as const) {
+    const verben: Partial<Record<Sprache, string[]>> = wahrheit === "write" ? WRITE_VERBEN : wahrheit === "read" ? READ_VERBEN : MEHRDEUTIG_VERBEN;
     for (const sprache of Object.keys(verben) as Sprache[]) {
       const objekte = OBJEKTE[sprache];
-      [...new Set(verben[sprache])].forEach((verb, i) => {
+      [...new Set(verben[sprache] ?? [])].forEach((verb, i) => {
         for (const stil of STILE) {
           const objekt = objekte[(i + stil.id.length) % objekte.length];
-          for (const b of beschr) {
+          // Fuer mehrdeutige Verben gibt es keine passende Beschreibung (die Wahrheit ist offen).
+          for (const b of wahrheit === "mehrdeutig" ? beschr.filter((x) => x !== "passend") : beschr) {
             const fall: NameFall = {
               name: stil.bau(verb, objekt),
               wahrheit,

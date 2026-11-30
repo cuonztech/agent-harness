@@ -226,11 +226,11 @@ describe("Schweizer Rechtschreibung in den geänderten Dateien", () => {
     expect((await readFile(file, "utf8")).includes(ESZETT)).toBe(false);
   });
 
-  // CHANGELOG und STAND enthalten ältere Einträge (zum Beispiel ein Zitat der alten Schreibweise);
-  // geprüft werden die in AP 5 ergänzten Zeilen.
+  // CHANGELOG enthält ältere Einträge (zum Beispiel ein Zitat der alten Schreibweise); geprüft werden die in AP 5 ergänzten Zeilen.
+  // 0.13.0: STAND.md ist nicht mehr dabei. Die Datei ist privat (nicht im Repository) und enthält seit der Kürzung vom 27.11.2026
+  // keine Zeile «AP 5» mehr; der Test schlug dadurch fehl und wäre in einem frischen Checkout nie gelaufen.
   it.each([
     ["CHANGELOG.md", ["discoveredServers", "report --out", "startupError", "Zahlenschutz", "start-agent-harness.sh"]],
-    ["STAND.md", ["AP 5"]],
   ])("%s: die Zeilen von AP 5 enthalten kein Eszett", async (file, markers) => {
     const lines = (await readFile(file as string, "utf8")).split("\n").filter((l) => (markers as string[]).some((m) => l.includes(m)));
     expect(lines.length).toBeGreaterThan(0);

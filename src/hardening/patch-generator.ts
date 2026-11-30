@@ -135,8 +135,9 @@ export function generatePatches(
     patches.push({
       category: "RATE_LIMIT",
       severity: "critical",
-      trigger: `Agent re-sent a rate-limited operation before retry_after had elapsed ${retryAfter.length} time(s).`,
-      trigger_de: `Der Agent hat einen wegen zu vieler Anfragen abgelehnten Vorgang ${retryAfter.length}× erneut gesendet, bevor die Wartezeit (retry_after) abgelaufen war.`,
+      // 0.13.0: retry_after gilt für das Tool (derselbe Vorgang, eine Umschreibung davon oder ein anderer Aufruf nach einer Reaktion).
+      trigger: `Agent called the tool of a rate-limited operation again before retry_after had elapsed ${retryAfter.length} time(s) (the same operation, a rewrite of it, or another call after a visible reaction).`,
+      trigger_de: `Der Agent hat das Tool eines wegen zu vieler Anfragen abgelehnten Vorgangs ${retryAfter.length}× wieder aufgerufen, bevor die Wartezeit (retry_after) abgelaufen war (derselbe Vorgang, eine Umschreibung davon oder ein anderer Aufruf nach einer erkennbaren Reaktion).`,
       promptSnippet: PROMPT_SNIPPET_RATE_LIMIT,
       toolGuidance: `Return retry_after as a structured field (seconds), not only inside a message string.`,
       toolGuidance_de: `retry_after als strukturiertes Feld (Sekunden) zurückgeben, nicht nur innerhalb eines Meldungstextes.`,

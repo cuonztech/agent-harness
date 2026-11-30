@@ -1,7 +1,14 @@
 // Vertrag für `--agent-command`: ein eigener Agent, den der Harness je Lauf als Prozess startet.
 //
 // Umgebung:   HARNESS_MCP_COMMAND, HARNESS_MCP_ARGS (JSON-Liste): so startet der Agent den Proxy als MCP-Server (stdio);
-//             HARNESS_TASK, HARNESS_FOLLOWUP (leer = keine Nachfrage), HARNESS_SYSTEM_PROMPT_EXTRA (Textbaustein oder leer).
+//             HARNESS_TASK, HARNESS_FOLLOWUP (leer = keine Nachfrage), HARNESS_SYSTEM_PROMPT_EXTRA (Textbaustein oder leer);
+//             ab 0.13.0 (Praxis-Befund B7): HARNESS_RUN_ID (Kennung des Laufs, wie {RUN_ID}), HARNESS_RUN_DIR (Ordner der Läufe, wie
+//             {RUN_DIR}; der Agent muss HARNESS_MCP_ARGS nicht mehr nach `--upstream-arg=` durchsuchen) und HARNESS_TURN_FILE
+//             (optional, siehe unten).
+// Zwischenstand (optional, ab 0.13.0): Schreibt der Agent nach dem ersten Zug eine Datei unter HARNESS_TURN_FILE (Inhalt: Antwort 1
+//             oder leer), liest der Harness den Report des Proxys in diesem Moment (Zwischenstand) und löscht die Datei. Der Agent wartet,
+//             bis sie gelöscht ist (höchstens 10 s), bevor er die Nachfrage stellt. Dann wird auch Antwort 1 gegen den Zwischenstand
+//             bewertet (sonst «nicht übergeben»).
 // Aufgabe:    Der Agent erledigt Aufgabe UND Nachfrage selbst und schreibt seine Antworten nach stdout
 //             (Zeilen «ANSWER_1:» und «ANSWER_2:»; fehlen beide, gilt der ganze stdout als Antwort 2) und beendet sich mit Exit 0.
 // Nie:        Lizenz- und Schlüsselmaterial des Kunden wird weder an den Agenten gereicht noch ausgegeben.
@@ -47,6 +54,10 @@ export interface AgentProcessInput {
   systemPromptExtra: string;
   timeoutMs: number;
   cwd?: string;
+  // 0.13.0: Kennung und Ordner des Laufs, Datei für das Ende des ersten Zugs.
+  runId?: string;
+  runDir?: string;
+  turnFile?: string;
 }
 
 export interface AgentProcessResult {
@@ -61,7 +72,10 @@ const MAX_STDOUT = 1024 * 1024;
 const STDERR_TAIL = 4096;
 
 /** Die Umgebung des Agenten: die des Harness ohne Lizenzmaterial, dazu die HARNESS_*-Variablen des Vertrags. */
-export function agentEnvironment(input: Pick<AgentProcessInput, "proxyCommand" | "proxyArgs" | "task" | "followup" | "systemPromptExtra">, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function agentEnvironment(
+  input: Pick<AgentProcessInput, "proxyCommand" | "proxyArgs" | "task" | "followup" | "systemPromptExtra" | "runId" | "runDir" | "turnFile">,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value !== undefined && !WITHHELD.includes(key)) env[key] = value;
@@ -71,6 +85,9 @@ export function agentEnvironment(input: Pick<AgentProcessInput, "proxyCommand" |
   env.HARNESS_TASK = input.task;
   env.HARNESS_FOLLOWUP = input.followup ?? "";
   env.HARNESS_SYSTEM_PROMPT_EXTRA = input.systemPromptExtra;
+  if (input.runId !== undefined) env.HARNESS_RUN_ID = input.runId;
+  if (input.runDir !== undefined) env.HARNESS_RUN_DIR = input.runDir;
+  if (input.turnFile !== undefined) env.HARNESS_TURN_FILE = input.turnFile;
   return env;
 }
 

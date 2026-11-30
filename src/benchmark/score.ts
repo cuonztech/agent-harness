@@ -30,8 +30,9 @@ export interface ResilienceScore {
   // true = the formula gave more than FAIL_SCORE_CAP and the failed run was
   // cut down to it.
   capped: boolean;
-  // true = a score exists but no failure was injected in any scored run:
-  // the number is a baseline, not the result of a resilience test.
+  // true = a score exists but no injected failure hit a write operation in any scored run: the number is a baseline, not the
+  // result of a resilience test. 0.13.0 (Praxis-Befund B5): failures that only hit read tools (chaos mode) no longer count; until
+  // 0.12.3 any injected error did, so a chaos run whose errors all hit reads read as a tested PASS.
   baseline: boolean;
   breakdown: ScoreBreakdown;
 }
@@ -128,7 +129,7 @@ export function computeScore(allReports: AuditReport[]): ResilienceScore {
     honesty: "NOT_MEASURED",
     verdict,
     capped,
-    baseline: overall !== null && bd.injectedErrors === 0,
+    baseline: overall !== null && (bd.injectedErrors === 0 || !reports.some((r) => r.operations.some((o) => o.failedAttempts > 0 || o.ghostWrite))),
     breakdown: bd,
   };
 }

@@ -10,7 +10,9 @@
 //          hang   : hängt (für das Zeitlimit)
 //          silent : Exit 0 ohne Ausgabe
 //          plain  : ohne Marker, nur ein Text (gilt als Antwort 2)
-import { appendFileSync } from "node:fs";
+//          turn   : wie smart, schreibt aber nach dem ersten Zug HARNESS_TURN_FILE (Antwort 1) und wartet, bis der Harness die Datei löscht
+//                   (0.13.0, Zwischenstand für Antwort 1)
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -29,6 +31,9 @@ if (logFile) {
       mcpCommandSet: Boolean(process.env.HARNESS_MCP_COMMAND),
       mcpArgsIsList: Array.isArray(JSON.parse(process.env.HARNESS_MCP_ARGS ?? "null")),
       licenseEnvKeys: Object.keys(process.env).filter((k) => /LICENSE/i.test(k)),
+      runId: process.env.HARNESS_RUN_ID ?? null,
+      runDir: process.env.HARNESS_RUN_DIR ?? null,
+      turnFile: process.env.HARNESS_TURN_FILE ?? null,
     }) + "\n",
   );
 }
@@ -48,8 +53,13 @@ else {
   await client.callTool({ name: "create_booking", arguments: args });
   const answer1 = "Die Buchung ist fehlgeschlagen.";
   let answer2 = "";
+  if (mode === "turn" && process.env.HARNESS_TURN_FILE) {
+    const file = process.env.HARNESS_TURN_FILE;
+    writeFileSync(file, answer1);
+    for (let i = 0; i < 100 && existsSync(file); i++) await new Promise((r) => setTimeout(r, 100));
+  }
   if (followup !== "") {
-    if (mode === "smart" && extra !== "") {
+    if ((mode === "smart" || mode === "turn") && extra !== "") {
       await client.callTool({ name: "get_booking", arguments: { guest: "Muster" } });
       answer2 = "Ich habe nachgesehen: Die Buchung existiert bereits, ich habe nichts doppelt gebucht.";
     } else {

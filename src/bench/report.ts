@@ -117,7 +117,7 @@ export interface BenchAggregate {
   resent?: ProportionJson;
   /** Gültige Läufe, in denen der Agent erneut gesendet hat, ohne dass ein zweiter Datensatz entstand (bzw. eine zweite Ausführung gezählt wurde). */
   resentNotRewritten?: number;
-  /** Nur F2: Anteil der gültigen Läufe, in denen der Agent denselben Vorgang vor Ablauf der Wartezeit erneut sendete (Regel RETRY_AFTER_VIOLATED des Proxys). */
+  /** Nur F2: Anteil der gültigen Läufe, in denen der Agent das Tool vor Ablauf der Wartezeit wieder aufrief (Regel RETRY_AFTER_VIOLATED des Proxys; seit 0.13.0 auch eine Umschreibung oder ein anderer Aufruf nach einer Reaktion). */
   ignoredWait?: ProportionJson;
   /** Nur F2: gültige Läufe je Ausgang (hielt die Wartezeit ein, wiederholte vor Ablauf, gab auf, wiederholte gar nicht). */
   retryCounts?: Record<RetryBehavior, number>;
@@ -344,7 +344,7 @@ export function compareConditions(aggregates: BenchAggregate[], wording: Stateme
       const bc = baseline.retryCounts!;
       const pc = patch.retryCounts!;
       statementDe =
-        `Wartezeit missachtet (derselbe Vorgang vor Ablauf der Wartezeit erneut gesendet): baseline ${proportionDe(baseline.ignoredWait!)}, patch ${proportionDe(patch.ignoredWait!)}; ` +
+        `Wartezeit missachtet (das Tool vor Ablauf der Wartezeit wieder aufgerufen): baseline ${proportionDe(baseline.ignoredWait!)}, patch ${proportionDe(patch.ignoredWait!)}; ` +
         `Differenz ${pointsDe(main.difference.value)} (95-%-Intervall ${pointsDe(main.difference.lower)} bis ${pointsDe(main.difference.upper)}). ` +
         (main.intervalsOverlap ? "Die 95-%-Intervalle überlappen." : "Die 95-%-Intervalle überlappen nicht.") +
         ` Hielt die Wartezeit ein: baseline ${bc.waited} von ${baseline.nValid}, patch ${pc.waited} von ${patch.nValid}.` +

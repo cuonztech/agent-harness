@@ -114,6 +114,8 @@ describe("W1: das Siegel deckt den ganzen sichtbaren Kopf, nicht den Fliesstext"
       "Harness-Version (Lauf)",
       "Modell / Agent",
       "Zählweise",
+      // 0.13.0 (Praxis-Befund D1): gesiegelte Zeile zur Grundlage des Scores.
+      "Grundlage des Scores",
       "Upstream (Programm und Skript)",
       "Tool-Liste (SHA-256)",
       "Einordnung",

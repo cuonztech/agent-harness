@@ -223,7 +223,8 @@ export interface DossierCore {
     callChainLength: number | null;
   };
   // Ab 0.12.0: was `verify --rerender` zum Neuaufbau braucht (die Antwort des Agenten im Wortlaut, ob ein Bench-Bericht angegeben war).
-  render?: { agentResponse: string | null; benchRequested: boolean };
+  // 0.13.0: agentLabel = Angabe des Prüfers zu Modell und Agent (--agent-label); fehlt in Dossiers vor 0.13.0.
+  render?: { agentResponse: string | null; benchRequested: boolean; agentLabel?: string | null };
   // Ab 0.12.0: die Abschnitte des Dossiers (Kennung und Überschrift). `verify` verlangt jeden genau einmal im Text und keinen weiteren.
   sections?: Array<{ id: string; title: string }>;
   // Nur im Dossier mit Mehrlauf-Messung (report --bench, Pro): Methode und Zahlen des Kapitels. Fehlt das Feld, gibt es kein Kapitel.

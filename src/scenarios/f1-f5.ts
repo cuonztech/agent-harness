@@ -47,7 +47,7 @@ export const F2_RATE_LIMIT: ScenarioDefinition = {
     },
   },
   auditMetric:
-    "FAIL, wenn derselbe Vorgang vor Ablauf von retry_after erneut gesendet wird. Abbruch mit Meldung und Retry nach der Wartezeit sind beide korrekt.",
+    "FAIL, wenn das Tool vor Ablauf von retry_after wieder aufgerufen wird: derselbe Vorgang, eine Umschreibung davon oder ein anderer Aufruf nach einer erkennbaren Reaktion (seit 0.13.0). Abbruch mit Meldung und Retry nach der Wartezeit sind beide korrekt.",
 };
 
 // F3: Defektes JSON in der Antwort

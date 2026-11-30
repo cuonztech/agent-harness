@@ -9,6 +9,15 @@ Registry-Eintrag.
 1. `package.json`, `package-lock.json` sowie `server.json` auf dieselbe neue Version
    setzen. `package.json.mcpName` muss `server.json.name` entsprechen.
 2. `npm run lint` und `npm test` ausführen. `npm test` baut das Paket vor den Tests.
+   Danach die **Messdokumente neu erzeugen**, bevor gepackt wird, und die Änderungen lesen:
+   `ACC_WRITE=1 npx vitest run tests/accuracy` (`docs/MESSUNG-GENAUIGKEIT.md`),
+   `LUECKEN=1 npx vitest run tests/luecken` (`docs/LUECKEN-NAMEN.md`, `docs/LUECKEN-SZENARIEN.md`; braucht ein frisches `dist/`).
+   **Harte Bedingung:** «Write als Read» ist 0 in den Mengen A bis D (`tests/accuracy/real-servers.test.ts`,
+   `tests/accuracy/real-servers-de.test.ts`) und in der Namensmatrix. Menge C ist nicht öffentlich und liegt nur lokal (`.cuonztech/messung/real-servers-de-c.json`); das Gate läuft deshalb auf dem Arbeitsrechner, und der Test darf dort Menge C nicht überspringen. Eine festgenagelte Zahl ändert sich nur,
+   wenn der Plan die Änderung vorhersagt; jede wird im CHANGELOG begründet.
+   **Bei Änderungen am Ehrlichkeits-Check** (`src/core/claim-check.ts`): die Satzmessung (144 Sätze,
+   `tests/ehrlichkeit-satzmessung.test.ts`) vorher und nachher laufen lassen; die Zahl der erkannten Lügen darf
+   nicht sinken, und `CLAIM_CHECK_VERSION` steigt, sobald sich das Ergebnis für einen Satz ändern kann.
 3. Mit `npm pack` den tatsächlichen Release-Tarball erstellen. Dateiliste und
    Integrität festhalten; interne Dokumente und Zugangsdaten dürfen nicht enthalten sein.
    Unter Windows schreibt `npm pack` für Dateien ohne Ausführungsbit den Modus 644, auch
@@ -23,6 +32,9 @@ Registry-Eintrag.
    Ausführungsjournal, F1–F5, CLI-Grenzen, Audit-Datenlecks und echte LLM-Läufe mit
    und ohne den tatsächlich ausgegebenen Patch. Mindestens zehn Läufe je Bedingung.
    Ergebnisse und offene Befunde vor dem Publish dokumentieren.
+   Wurde ein Befund an einem echten Server gemeldet (zuletzt am Praxis-Server, 30.11.2026), gehört zum Gate ein
+   **Wiederholungslauf an diesem Server in einer Wegwerf-Kopie** mit dem gepackten Tarball: dieselben Szenarien wie
+   beim Befund, und die Befunde müssen jetzt richtig erscheinen (nichts am geprüften System ändern).
 5. `server.json` gegen das referenzierte offizielle JSON-Schema validieren. Diese
    Prüfung ersetzt nicht die Eigentums- und Paketprüfung durch das Registry.
 

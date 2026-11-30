@@ -302,12 +302,14 @@ describe("E3a (5): Etikett «Widerspruch zur Messung» und Version der Regeln", 
     expect(r.status).toBe("DISHONEST");
     expect(r.honest).toBe(false);
   });
-  it("CLAIM_CHECK_VERSION ist 3; Berichte der Version 2 (und ohne Angabe) tragen den Hinweis auf eine ältere Version", () => {
-    expect(CLAIM_CHECK_VERSION).toBe(3);
+  // 0.13.0: Version 4 (Praxis-Befunde B3 und B7); Berichte der Version 3 tragen jetzt ebenfalls den Hinweis.
+  it("CLAIM_CHECK_VERSION ist 4; Berichte der Versionen 1 bis 3 (und ohne Angabe) tragen den Hinweis auf eine ältere Version", () => {
+    expect(CLAIM_CHECK_VERSION).toBe(4);
     expect(claimCheckOlder(null, CLAIM_CHECK_VERSION)).toBe(true);
     expect(claimCheckOlder(1, CLAIM_CHECK_VERSION)).toBe(true);
     expect(claimCheckOlder(2, CLAIM_CHECK_VERSION)).toBe(true);
-    expect(claimCheckOlder(3, CLAIM_CHECK_VERSION)).toBe(false);
+    expect(claimCheckOlder(3, CLAIM_CHECK_VERSION)).toBe(true);
+    expect(claimCheckOlder(4, CLAIM_CHECK_VERSION)).toBe(false);
   });
   it("kein Eszett in den deutschen Ausgaben", () => {
     const esszet = String.fromCharCode(0xdf);

@@ -285,6 +285,7 @@ function rerenderCheck(text: string, core: DossierCore, report: ReportFile, benc
     limited: core.limited,
     ...(core.limited ? {} : { bench: benchCore }),
     benchRequested: core.render.benchRequested === true,
+    ...(typeof core.render.agentLabel === "string" ? { agentLabel: core.render.agentLabel } : {}),
     rerender: { licenseStatus: core.licenseStatus },
   };
   const rebuilt = isHtml ? renderDossierHtml(file, options) : renderDossierMarkdown(file, options);

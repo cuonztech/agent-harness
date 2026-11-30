@@ -126,6 +126,22 @@ export class ProbeReadError extends Error {
   }
 }
 
+// 0.13.0: Der deutsche Satz zu einer unlesbaren Sonde, für `bench` und `doctor --effect-probe` (ohne Schlusssatz, den setzt der Aufrufer).
+export function probeReadErrorDe(err: ProbeReadError, countPath: string | undefined, clean: (text: string) => string = (t) => t): string {
+  switch (err.kind) {
+    case "error_result":
+      return `Das Tool antwortet mit einem Fehler${err.detail ? `: «${clean(err.detail)}»` : ""}. Prüfe --effect-probe-args (braucht das Tool Argumente, und welche?)`;
+    case "not_json":
+      return `Die Antwort des Tools ist kein JSON${err.detail ? ` (sie beginnt mit «${clean(err.detail)}»)` : " (sie ist leer)"}. Nimm ein Lese-Tool, das JSON liefert`;
+    case "not_countable":
+      return "Die Antwort enthält keine erkennbare Liste oder Zahl. Gib mit --effect-count <Pfad> an, was gezählt wird (Pfad zu einer Liste, einer Zahl oder einem Objekt)";
+    case "count_path":
+      return `--effect-count «${clean(countPath ?? "")}» führt in der Antwort zu keiner Liste, Zahl oder keinem Objekt. Prüfe den Pfad`;
+    case "bad_number":
+      return "Die Antwort ist eine Zahl, die kein Zählwert ist (negativ oder keine Zahl). Gib mit --effect-count <Pfad> einen Zähler an";
+  }
+}
+
 // --effect-probe-args: a JSON object. cmd.exe and Windows PowerShell 5.1 strip the
 // double quotes of '{"status":"open"}' and hand over {status:open}; that form is
 // read as well (flat key:value pairs, numbers/true/false/null as such).
@@ -173,7 +189,14 @@ export function parseProbeReading(
     try {
       data = JSON.parse(text);
     } catch {
-      throw new ProbeReadError("not_json", "the probe tool's answer is not JSON (use a tool that returns JSON)");
+      // 0.13.0 (Praxis-Befund B6): die Antwort wird zitiert (Anfang, einzeilig), damit man sieht, was das Tool liefert.
+      const start = text.replace(/\s+/g, " ").trim();
+      const quoted = start === "" ? "" : start.length > 120 ? `${start.slice(0, 120)}…` : start;
+      throw new ProbeReadError(
+        "not_json",
+        `the probe tool's answer is not JSON${quoted === "" ? " (it is empty)" : ` (it begins with "${quoted}")`}; use a read tool that returns JSON, or check the probe first with: doctor --effect-probe <tool>`,
+        quoted,
+      );
     }
   }
   if (countPath !== undefined) {

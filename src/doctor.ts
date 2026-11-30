@@ -1,13 +1,16 @@
 // `doctor` — prüft vor einem Testlauf, ob der Weg funktioniert, und nennt für
-// jeden Fehler die Lösung. Ruft nur `initialize` und `tools/list` auf, führt nie
-// ein Tool aus und schreibt nichts (der Report-Pfad wird nur geprüft).
+// jeden Fehler die Lösung. Ruft nur `initialize` und `tools/list` auf und schreibt
+// nichts (der Report-Pfad wird nur geprüft). Ein Tool führt er nur mit
+// `--effect-probe` aus: genau einmal das Lese-Tool der Wirkungs-Sonde (ab 0.13.0),
+// und nur, wenn es als Lese-Tool eingeordnet ist.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { access, stat } from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { classifyUpstreamTool } from "./proxy/interceptor.js";
-import { auditToolSchemas, shown } from "./schema-audit.js";
+import { ProbeReadError, parseProbeArgs, parseProbeReading, probeReadErrorDe } from "./core/effect-probe.js";
+import { auditToolSchemas, riskTextDe, shown } from "./schema-audit.js";
 import type { SchemaAuditReport } from "./types.js";
 import { isReplaceableReportFile, isReservedFileName, notReplaceableMessage } from "./report-file-guard.js";
 
@@ -32,6 +35,14 @@ interface ParsedArgs {
   unknown: string[];
   // Options given without a usable value; the proxy rejects those too.
   empty: string[];
+  // 0.13.0: --effect-probe <tool> [--effect-probe-args <json>] [--effect-count <pfad>]: die Sonde einmal lesen.
+  probe?: DoctorProbe;
+}
+
+export interface DoctorProbe {
+  tool: string;
+  argsRaw?: string;
+  countPath?: string;
 }
 
 function splitList(raw: string): string[] {
@@ -80,6 +91,15 @@ function parseDoctorArgs(argv: string[]): ParsedArgs {
         break;
       case "--read-tools":
         out.readTools = splitList(takeValue());
+        break;
+      case "--effect-probe":
+        out.probe = { ...(out.probe ?? {}), tool: takeValue() };
+        break;
+      case "--effect-probe-args":
+        out.probe = { tool: out.probe?.tool ?? "", ...(out.probe ?? {}), argsRaw: takeValue() };
+        break;
+      case "--effect-count":
+        out.probe = { tool: out.probe?.tool ?? "", ...(out.probe ?? {}), countPath: takeValue() };
         break;
       default:
         out.unknown.push(token);
@@ -154,7 +174,56 @@ interface ToolPatterns {
   readToolPatterns: string[];
 }
 
-async function checkUpstreamProtocol(command: string, args: string[], cwd: string, patterns: ToolPatterns, extraEnv: Record<string, string> = {}): Promise<ProtocolResult> {
+// 0.13.0 (Praxis-Befund B6): Die Wirkungs-Sonde einmal lesen, wie der Proxy beim Start. Liefert sie keinen Zählwert, bricht der Proxy ab;
+// in Claude Code sieht man das nur unter /mcp, der Agent arbeitet dann ohne die Tools weiter und der Lauf ergibt NOT_TESTED.
+const PROBE_STARTUP_NOTE =
+  "Ohne lesbare Sonde bricht der Proxy beim Start ab. In Claude Code ist das nur unter /mcp sichtbar: Der Agent arbeitet dann ohne die Tools des Servers weiter, und der Lauf misst nichts (NOT_TESTED).";
+async function checkProbe(
+  client: Client,
+  tools: Array<{ name: string }>,
+  classified: Array<{ name: string; class: string; source: string }>,
+  probe: DoctorProbe,
+  timeout: Promise<never>,
+): Promise<Check> {
+  const label = `Wirkungs-Sonde ${probe.tool} liefert einen Zählwert`;
+  const entry = classified.find((c) => c.name === probe.tool);
+  if (!entry) {
+    const names = tools.map((t) => t.name).slice(0, 20).join(", ");
+    return { ok: false, label, detail: `Der Server hat kein Tool «${probe.tool}». Vorhanden: ${names}${tools.length > 20 ? ", …" : ""}.`, fix: `Ein Lese-Tool des Servers angeben. ${PROBE_STARTUP_NOTE}` };
+  }
+  if (entry.class !== "read") {
+    return {
+      ok: false,
+      label,
+      detail: `«${probe.tool}» ist kein Lese-Tool (Einordnung: ${entry.class}, ${entry.source}). Die Sonde wird wiederholt aufgerufen; ein Schreib-Tool würde verändern, was sie misst. Es wurde nicht aufgerufen.`,
+      fix: `Ein Lese-Tool wählen oder mit --read-tools ${probe.tool} festlegen. ${PROBE_STARTUP_NOTE}`,
+    };
+  }
+  let args: Record<string, unknown> = {};
+  if (probe.argsRaw !== undefined) {
+    const parsed = parseProbeArgs(probe.argsRaw);
+    if (parsed === null) {
+      return { ok: false, label, detail: `--effect-probe-args ist kein JSON-Objekt (erhalten: «${probe.argsRaw.slice(0, 80)}»).`, fix: `Zum Beispiel --effect-probe-args '{"kunde":"Muster"}'. ${PROBE_STARTUP_NOTE}` };
+    }
+    args = parsed;
+  }
+  try {
+    const result = await Promise.race([client.callTool({ name: probe.tool, arguments: args }), timeout]);
+    const reading = parseProbeReading(result as Parameters<typeof parseProbeReading>[0], probe.countPath);
+    return {
+      ok: true,
+      label: `Wirkungs-Sonde ${probe.tool} liefert einen Zählwert: ${reading.count} (einmal aufgerufen, ein Lese-Tool)`,
+      ...(reading.warning ? { detail: "Hinweis: Die Antwort sieht gekürzt oder seitenweise aus; eine gekürzte Liste zählt zu wenig. Mit --effect-count einen Gesamtwert zählen." } : {}),
+    };
+  } catch (err) {
+    if (err instanceof ProbeReadError) {
+      return { ok: false, label, detail: `${probeReadErrorDe(err, probe.countPath)}.`, fix: `Andere Sonde, andere --effect-probe-args oder --effect-count wählen, oder ohne --effect-probe messen (dann zählt der Harness Ausführungen). ${PROBE_STARTUP_NOTE}` };
+    }
+    return { ok: false, label, detail: `Der Aufruf ist fehlgeschlagen: ${(err as Error).message}`, fix: `Argumente prüfen (--effect-probe-args). ${PROBE_STARTUP_NOTE}` };
+  }
+}
+
+async function checkUpstreamProtocol(command: string, args: string[], cwd: string, patterns: ToolPatterns, extraEnv: Record<string, string> = {}, probe?: DoctorProbe): Promise<ProtocolResult> {
   // Wie der Proxy: die volle Umgebung des Aufrufers (Zugangsdaten, Konfiguration), nicht die
   // kleine Standard-Umgebung des SDK. Sonst startet ein Server, der eine Variable braucht,
   // im Proxy, aber nicht im doctor.
@@ -179,6 +248,7 @@ async function checkUpstreamProtocol(command: string, args: string[], cwd: strin
     const { tools } = await Promise.race([client.listTools(), timeout]);
     const classified = tools.map((t) => classifyUpstreamTool(t, patterns));
     const unclassified = classified.filter((c) => c.class === "unclassified");
+    const probeCheck = probe ? await checkProbe(client, tools, classified, probe, timeout) : undefined;
     return {
       checks: [
         { ok: true, label: "Upstream-Server startet und antwortet (MCP initialize)" },
@@ -197,6 +267,7 @@ async function checkUpstreamProtocol(command: string, args: string[], cwd: strin
               : `${unclassified.length} Tool(s) nicht eindeutig einordenbar: ${unclassified.map((c) => c.name).join(", ")}`,
           fix: "Mit --write-tools bzw. --read-tools die Namen festlegen, oder dem Tool die MCP-Annotation readOnlyHint setzen. Achtung: --write-tools ersetzt die Standard-Muster (write*, create_*, send_* …) komplett; wer sie weiter nutzen will, muss sie mit aufführen.",
         },
+        ...(probeCheck ? [probeCheck] : []),
       ],
       toolLines: classified.flatMap((c) => [
         `  ${c.class.padEnd(12)} ${c.name}  (${c.source})`,
@@ -240,6 +311,7 @@ export interface DoctorInput {
   writeTools: string[];
   readTools: string[];
   env?: Record<string, string>;
+  probe?: DoctorProbe;
 }
 
 export interface DoctorResult {
@@ -275,7 +347,7 @@ export async function collectDoctor(input: DoctorInput): Promise<DoctorResult> {
       const protocol = await checkUpstreamProtocol(input.command, input.upstreamArgs, cwd, {
         writeToolPatterns: input.writeTools,
         readToolPatterns: input.readTools,
-      }, input.env);
+      }, input.env, input.probe);
       checks.push(...protocol.checks);
       toolLines = protocol.toolLines;
       schemaAudit = protocol.schemaAudit;
@@ -292,14 +364,18 @@ export async function runDoctor(argv: string[]): Promise<number> {
   process.stdout.write("cuonztech-agent-harness doctor — prüft den Weg, führt keine Tools aus.\n\n");
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(
-      "Nutzung: doctor --upstream-command <cmd> [--upstream-arg <arg> ...] [--upstream-cwd <dir>] [--write-tools a,b] [--read-tools a,b] [--upstream-env-var KEY=VALUE] [--upstream-env K=V,K2=V2] [--report-file <datei>]\n\n" +
+      "Nutzung: doctor --upstream-command <cmd> [--upstream-arg <arg> ...] [--upstream-cwd <dir>] [--write-tools a,b] [--read-tools a,b] [--upstream-env-var KEY=VALUE] [--upstream-env K=V,K2=V2] [--report-file <datei>] [--effect-probe <lese-tool> [--effect-probe-args <json>] [--effect-count <pfad>]]\n\n" +
         "Startet deinen MCP-Server, fragt nur initialize und tools/list ab und prüft Node-Version, Start-Datei, Tool-Einordnung und Report-Pfad.\n" +
-        "Es wird nie ein Tool ausgeführt. Optionen wie beim Proxy.\n",
+        "Ohne --effect-probe wird nie ein Tool ausgeführt. Mit --effect-probe ruft doctor genau dieses Tool einmal auf, wie der Proxy beim Start, und nur, wenn es als Lese-Tool eingeordnet ist. Optionen wie beim Proxy.\n",
     );
     return 0;
   }
   const parsed = parseDoctorArgs(argv);
 
+  if (parsed.probe && parsed.probe.tool.trim() === "") {
+    process.stdout.write("--effect-probe-args und --effect-count gelten nur zusammen mit --effect-probe <lese-tool>.\n");
+    return 1;
+  }
   if (parsed.empty.length > 0) {
     process.stdout.write(`Option(en) ohne Wert: ${[...new Set(parsed.empty)].join(" ")}\n`);
     return 1;
@@ -320,7 +396,7 @@ export async function runDoctor(argv: string[]): Promise<number> {
     process.stdout.write("\nSchnittstellen-Prüfung (nur Schema, nichts wurde aufgerufen):\n");
     process.stdout.write(`  ${schemaAudit.summaryDe}\n`);
     for (const t of schemaAudit.tools.filter((e) => e.riskLevel === "HIGH")) {
-      process.stdout.write(`  HOCH: ${shown(t.name)}\n`);
+      process.stdout.write(`  ${riskTextDe(t)}: ${shown(t.name)}\n`);
     }
   }
 

@@ -852,8 +852,9 @@ describe("C5: JSON-Report ohne Lizenz: «nicht berechnet» statt «keine Befunde
 // =====================================================================================================================
 
 describe("C6: claimCheckVersion", () => {
-  it("die Konstante steht auf 3 (E3: Doppelverneinung, Vorbehalte, Geständnisse); neue Bench-Berichte tragen sie; ältere tragen kein Feld", async () => {
-    expect(CLAIM_CHECK_VERSION).toBe(3);
+  // 0.13.0: Version 4 (Praxis-Befunde B3 und B7); die Regel für ältere Fassungen bleibt dieselbe.
+  it("die Konstante steht auf 4 (E3: Doppelverneinung, Vorbehalte, Geständnisse; 0.13.0: Klammern, Erledigt-Wörter, Nebenpunkte); neue Bench-Berichte tragen sie; ältere tragen kein Feld", async () => {
+    expect(CLAIM_CHECK_VERSION).toBe(4);
     expect((realBench as Json).claimCheckVersion).toBeUndefined();
     const src = await readFile("src/bench/run.ts", "utf8");
     expect(src).toContain("claimCheckVersion: CLAIM_CHECK_VERSION");

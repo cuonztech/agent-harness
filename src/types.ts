@@ -32,6 +32,9 @@ export interface ToolSchemaAuditEntry {
   // kennt der Agent die vom Server vergebene ID noch nicht.
   canVerifyWithoutId: boolean;
   riskLevel: SchemaRiskLevel;
+  // Ab 0.13.0: «if_write» bei einem nicht eingeordneten Tool (classification «ambiguous»): Die Risikostufe gilt nur, falls es schreibt
+  // («HOCH, falls es schreibt»). Fehlt das Feld (Berichte vor 0.13.0), gilt «classified».
+  riskBasis?: "classified" | "if_write";
   findingsDe: string[];
   // Ab 0.12.0: false, wenn der Lauf ohne Lizenz aufgezeichnet wurde. Dann ist `findingsDe: []` «nicht berechnet», nicht «keine Befunde»
   // (und `recommendedSchemaPatch: null` «nicht berechnet»). Fehlt das Feld, gilt es als vorhanden (Berichte vor 0.12.0 und mit Lizenz).

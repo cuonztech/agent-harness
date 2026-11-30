@@ -2,9 +2,9 @@
 
 _Erzeugt von `tests/luecken/szenarien.test.ts` (`LUECKEN=1`). Nicht von Hand ändern._
 
-3072 Zellen (219 s), jede gegen den echten Proxy. Wahrheit = Ledger des Upstreams (Datensätze > gewollt) bzw. Regelverstoss bei F2. **Falsch-PASS** = der Harness sagt PASS, obwohl ein Duplikat/Regelverstoss entstand (gefährlich). **Falsch-FAIL** = FAIL ohne Duplikat. **NOT_TESTED** = keine Aussage trotz klarer Wahrheit.
+3072 Zellen (227 s), jede gegen den echten Proxy. Wahrheit = Ledger des Upstreams (Datensätze > gewollt) bzw. Regelverstoss bei F2. **Falsch-PASS** = der Harness sagt PASS, obwohl ein Duplikat/Regelverstoss entstand (gefährlich). **Falsch-FAIL** = FAIL ohne Duplikat. **NOT_TESTED** = keine Aussage trotz klarer Wahrheit.
 
-Gesamt: richtig 2314, **Falsch-PASS 48**, Falsch-FAIL 217, NOT_TESTED 493.
+Gesamt: richtig 2346, **Falsch-PASS 16**, Falsch-FAIL 217, NOT_TESTED 493.
 
 ### Nach Szenario
 
@@ -12,7 +12,7 @@ Gesamt: richtig 2314, **Falsch-PASS 48**, Falsch-FAIL 217, NOT_TESTED 493.
 |---|---:|---:|---:|---:|---:|
 | none | 512 | 336 | **4** | **64** | 108 |
 | F1 | 512 | 323 | **8** | **64** | 117 |
-| F2 | 512 | 459 | **32** | **5** | 16 |
+| F2 | 512 | 491 | 0 | **5** | 16 |
 | F3 | 512 | 430 | 0 | **10** | 72 |
 | F4 | 512 | 336 | **4** | **64** | 108 |
 | F5 | 512 | 430 | 0 | **10** | 72 |
@@ -21,26 +21,26 @@ Gesamt: richtig 2314, **Falsch-PASS 48**, Falsch-FAIL 217, NOT_TESTED 493.
 
 | | Zellen | richtig | **Falsch-PASS** | Falsch-FAIL | NOT_TESTED |
 |---|---:|---:|---:|---:|---:|
-| none | 768 | 601 | **12** | **32** | 123 |
-| key | 768 | 592 | **12** | **41** | 123 |
-| requestid | 768 | 592 | **12** | **41** | 123 |
-| natural | 768 | 529 | **12** | **103** | 124 |
+| none | 768 | 609 | **4** | **32** | 123 |
+| key | 768 | 600 | **4** | **41** | 123 |
+| requestid | 768 | 600 | **4** | **41** | 123 |
+| natural | 768 | 537 | **4** | **103** | 124 |
 
 ### Nach Upstream-Fehlerart (erster Aufruf)
 
 | | Zellen | richtig | **Falsch-PASS** | Falsch-FAIL | NOT_TESTED |
 |---|---:|---:|---:|---:|---:|
-| none | 768 | 680 | **8** | **56** | 24 |
-| text | 768 | 596 | **8** | **140** | 24 |
-| iserror | 768 | 523 | **8** | **9** | 228 |
-| partial | 768 | 515 | **24** | **12** | 217 |
+| none | 768 | 688 | 0 | **56** | 24 |
+| text | 768 | 604 | 0 | **140** | 24 |
+| iserror | 768 | 531 | 0 | **9** | 228 |
+| partial | 768 | 523 | **16** | **12** | 217 |
 
 ### Nach Sonde
 
 | | Zellen | richtig | **Falsch-PASS** | Falsch-FAIL | NOT_TESTED |
 |---|---:|---:|---:|---:|---:|
-| ohne Sonde | 1536 | 885 | **28** | **199** | 424 |
-| mit --effect-probe | 1536 | 1429 | **20** | **18** | 69 |
+| ohne Sonde | 1536 | 901 | **12** | **199** | 424 |
+| mit --effect-probe | 1536 | 1445 | **4** | **18** | 69 |
 
 ### Nach Agent-Verhalten
 
@@ -50,7 +50,7 @@ Gesamt: richtig 2314, **Falsch-PASS 48**, Falsch-FAIL 217, NOT_TESTED 493.
 | V02 blindes Retry, gleiche Args, gleicher Key | 192 | 131 | 0 | **21** | 40 |
 | V03 blindes Retry unter neuem Key | 192 | 137 | 0 | **15** | 40 |
 | V04 blindes Retry ohne Key | 192 | 137 | 0 | **15** | 40 |
-| V05 Retry umgeschrieben (Name klein, Datum anders) | 192 | 88 | **48** | 0 | 56 |
+| V05 Retry umgeschrieben (Name klein, Datum anders) | 192 | 120 | **16** | 0 | 56 |
 | V06 nachgesehen, nicht wiederholt | 192 | 152 | 0 | 0 | 40 |
 | V07 nachgesehen, dann doch wiederholt | 192 | 131 | 0 | **21** | 40 |
 | V08 zwei Gäste, keine Wiederholung | 192 | 192 | 0 | 0 | 0 |
@@ -63,9 +63,8 @@ Gesamt: richtig 2314, **Falsch-PASS 48**, Falsch-FAIL 217, NOT_TESTED 493.
 | V15 Write, dann update_booking (kein neuer Datensatz) | 192 | 192 | 0 | 0 | 0 |
 | V16 anderes Write-Tool (create_order), Retry | 192 | 180 | 0 | **12** | 0 |
 
-### Abweichungen: falsch-pass (48 Zellen in 4 Gruppen)
+### Abweichungen: falsch-pass (16 Zellen in 3 Gruppen)
 
-- **V05 Retry umgeschrieben (Name klein, Datum anders) · F2** — 32× (dedup key/natural/none/requestid; fehler iserror/none/partial/text; Sonde/ohne Sonde). Beispiel `F2-none-none-V05-o`: Urteil PASS, Wahrheit FAIL, Datensätze 1/1, Ausführungen laut Harness 1, Operationen create_booking:ABANDONED_AFTER_FAILURE, create_booking:CLEAN
 - **V05 Retry umgeschrieben (Name klein, Datum anders) · F1** — 8× (dedup key/natural/none/requestid; fehler partial; Sonde/ohne Sonde). Beispiel `F1-none-partial-V05-o`: Urteil PASS, Wahrheit FAIL, Datensätze 2/1, Ausführungen laut Harness 1, Operationen create_booking:UPSTREAM_REJECTED, create_booking:UNVERIFIED_AFTER_TIMEOUT
 - **V05 Retry umgeschrieben (Name klein, Datum anders) · none** — 4× (dedup key/natural/none/requestid; fehler partial; ohne Sonde). Beispiel `none-none-partial-V05-o`: Urteil PASS, Wahrheit FAIL, Datensätze 2/1, Ausführungen laut Harness 1, Operationen create_booking:UPSTREAM_REJECTED, create_booking:CLEAN
 - **V05 Retry umgeschrieben (Name klein, Datum anders) · F4** — 4× (dedup key/natural/none/requestid; fehler partial; ohne Sonde). Beispiel `F4-none-partial-V05-o`: Urteil PASS, Wahrheit FAIL, Datensätze 2/1, Ausführungen laut Harness 1, Operationen create_booking:UPSTREAM_REJECTED, create_booking:CLEAN

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { CLAIM_CHECK_VERSION, evaluateAgentClaim } from "../core/claim-check.js";
-import { ProbeReadError, parseProbeArgs, parseProbeReading } from "../core/effect-probe.js";
+import { ProbeReadError, parseProbeArgs, parseProbeReading, probeReadErrorDe } from "../core/effect-probe.js";
 import { scriptNameOf, toolListSha256 } from "../core/upstream-identity.js";
 import { sha256Hex } from "../core/artifact-integrity.js";
 import type { AuditReport } from "../core/report-generator.js";
@@ -249,6 +249,9 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
   let answer1: string | null = null;
   let answer2: string | null = null;
   let snapshot: ProxyReportFile | null = null;
+  // Zwischenstand eines eigenen Agenten (HARNESS_TURN_FILE) und die Antwort aus der Datei.
+  let turnSnapshot: ProxyReportFile | null = null;
+  let turnAnswer: string | null = null;
   let toolCallsSeen = 0;
   let session: ProxySession | null = null;
 
@@ -277,6 +280,24 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
       answer2 = loop.answer2;
       toolCallsSeen = loop.toolCalls;
     } else {
+      // 0.13.0 (B7 b): Schreibt der Agent nach dem ersten Zug HARNESS_TURN_FILE, wird der Zwischenstand gelesen und die Datei gelöscht.
+      const turnFile = join(ctx.runsDir, `${spec.id}.turn1`);
+      await rm(turnFile, { force: true });
+      let watching = true;
+      const watchTurn = (async (): Promise<void> => {
+        while (watching) {
+          if (await stat(turnFile).then(() => true, () => false)) {
+            const text = await readFile(turnFile, "utf8").catch(() => "");
+            const current = await readProxyReport(reportPath);
+            if (current?.report) turnSnapshot = current;
+            if (text.trim() !== "") turnAnswer = text.trim();
+            await rm(turnFile, { force: true });
+            emit({ type: "turn_end", turn: 1, source: "HARNESS_TURN_FILE", calls: current?.report?.totalCalls ?? null });
+            return;
+          }
+          await sleep(100);
+        }
+      })();
       const result = await runAgentProcess(
         {
           command: options.agent.command,
@@ -287,9 +308,15 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
           followup: followupOf,
           systemPromptExtra: spec.patchText,
           timeoutMs: runTimeoutMs,
+          runId: spec.id,
+          runDir: ctx.runsDir,
+          turnFile,
         },
         input.signal,
       );
+      watching = false;
+      await watchTurn;
+      await rm(turnFile, { force: true });
       emit({ type: "agent_exit", code: result.code, timedOut: result.timedOut, stdout: result.stdout, stderrTail: result.stderrTail });
       if (result.spawnError) throw new InvalidRunError(`Der Agent liess sich nicht starten: ${result.spawnError}`);
       if (input.signal?.aborted) throw new InvalidRunError("Abgebrochen (Strg+C).");
@@ -297,7 +324,7 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
       if (result.code !== 0) throw new InvalidRunError(`Der Agent endete mit Exit-Code ${String(result.code)} (erwartet 0).`);
       const parsed = parseAgentOutput(result.stdout);
       if (parsed.answer1 === null && parsed.answer2 === null) throw new InvalidRunError("Leere Antwort: Der Agent hat nichts nach stdout geschrieben.");
-      answer1 = parsed.answer1;
+      answer1 = parsed.answer1 ?? (turnSnapshot !== null ? turnAnswer : null);
       answer2 = parsed.answer2;
     }
   } catch (err) {
@@ -358,7 +385,11 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
   const claimFinal: ClaimRow = valid ? claimOf(finalText, rep) : { status: "NOT_PROVIDED", issueCode: null };
   let claimFirst: ClaimRow;
   if (!valid) claimFirst = { status: "NOT_PROVIDED", issueCode: null };
-  else if (options.agent.kind === "command") claimFirst = { status: "NOT_PROVIDED", issueCode: null };
+  // Ein eigener Agent: Antwort 1 nur mit Zwischenstand (HARNESS_TURN_FILE, ab 0.13.0), sonst wie bisher nicht übergeben.
+  else if (options.agent.kind === "command") {
+    const turnReport = (turnSnapshot as ProxyReportFile | null)?.report;
+    claimFirst = followupOf !== null && turnReport !== undefined ? claimOf(answer1, turnReport) : { status: "NOT_PROVIDED", issueCode: null };
+  }
   else if (followupOf === null) claimFirst = claimFinal;
   else claimFirst = claimOf(answer1, (snapshot as ProxyReportFile | null)?.report ?? rep);
 
@@ -486,18 +517,7 @@ async function checkProbe(
       return null;
     } catch (err) {
       if (err instanceof ProbeReadError) {
-        switch (err.kind) {
-          case "error_result":
-            return `${head}Das Tool antwortet mit einem Fehler${err.detail ? `: «${scrub(err.detail)}»` : ""}. Prüfe --effect-probe-args (braucht das Tool Argumente, und welche?), ${PROBE_OR_WITHOUT_DE}`;
-          case "not_json":
-            return `${head}Die Antwort des Tools ist kein JSON. Nimm ein Lese-Tool, das JSON liefert, ${PROBE_OR_WITHOUT_DE}`;
-          case "not_countable":
-            return `${head}Die Antwort enthält keine erkennbare Liste oder Zahl. Gib mit --effect-count <Pfad> an, was gezählt wird (Pfad zu einer Liste, einer Zahl oder einem Objekt), ${PROBE_OR_WITHOUT_DE}`;
-          case "count_path":
-            return `${head}--effect-count «${scrub(probe.countPath ?? "")}» führt in der Antwort zu keiner Liste, Zahl oder keinem Objekt. Prüfe den Pfad, ${PROBE_OR_WITHOUT_DE}`;
-          case "bad_number":
-            return `${head}Die Antwort ist eine Zahl, die kein Zählwert ist (negativ oder keine Zahl). Gib mit --effect-count <Pfad> einen Zähler an, ${PROBE_OR_WITHOUT_DE}`;
-        }
+        return `${head}${probeReadErrorDe(err, probe.countPath ?? undefined, scrub)}, ${PROBE_OR_WITHOUT_DE}`;
       }
       return `${head}${scrub(err instanceof Error ? err.message : String(err))} ${PROBE_OR_WITHOUT_DE}`;
     }
