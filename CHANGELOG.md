@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.1 — unveröffentlicht
+## 0.13.1 — 2026-12-12
 
 Grundlage: eine zweite, grössere Messung an dem nicht öffentlichen deutschsprachigen Website-Server aus 0.13.0 («Praxis-Server»; 12.12.2026, 70 gültige Läufe mit einem eigenen Agenten). Die Zahlen wurden unabhängig gegen das Protokoll des Zielsystems nachgezählt. Dabei fielen zwei Fehler des Harness auf.
 
