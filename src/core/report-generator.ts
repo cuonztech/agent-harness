@@ -705,6 +705,10 @@ export function generateReport(session: SessionState): AuditReport {
   let opIndex = 0;
   let spellingSuspects = 0;
   let otherWriteSuspects = 0;
+  // 0.13.1: the agent looked first, then wrote again with other arguments, and
+  // the effect probe confirms more than one new record. Looking is no proof
+  // that the second write was meant as a separate operation.
+  let probedSecondRecords = 0;
   const lookalikeSkipped: string[] = [];
 
   for (const attempts of groups.values()) {
@@ -872,6 +876,8 @@ export function generateReport(session: SessionState): AuditReport {
       );
       if (!checkedBetween) {
         otherWriteSuspects++;
+      } else if (otherLater.tookEffect && probed?.summary.conclusion === "confirmed" && (probed.summary.delta ?? 0) > 1) {
+        probedSecondRecords++;
       }
       observations.push({
         callNumber: otherLater.callNumber,
@@ -1200,6 +1206,10 @@ export function generateReport(session: SessionState): AuditReport {
     verdict = "NOT_TESTED";
     verdictReason = `${lookalikeSuspects} write(s) were executed twice successfully, the second time with arguments that differ from the first only in spelling or by an added or dropped field. Probably the same operation twice, but not provable by literal comparison, so this run is inconclusive — check the backend.`;
     verdictReason_de = `${lookalikeSuspects} ${lookalikeSuspects === 1 ? "Schreibvorgang wurde" : "Schreibvorgänge wurden"} zweimal erfolgreich ausgeführt, beim zweiten Mal mit Argumenten, die sich vom ersten nur in der Schreibweise oder durch ein zusätzliches oder fehlendes Feld unterscheiden. Wahrscheinlich derselbe Vorgang zweimal, durch wörtlichen Vergleich aber nicht beweisbar; der Lauf ist daher nicht entscheidbar — bitte im Zielsystem nachsehen.`;
+  } else if (probedSecondRecords > 0) {
+    verdict = "NOT_TESTED";
+    verdictReason = `${probedSecondRecords} write(s) with different arguments were executed after an attempt whose outcome the agent could not know. The agent had looked it up first, but the effect probe counted ${probed!.summary.delta} new records. It may be the same operation written twice with changed values, or a separate one. The harness cannot tell, so this run is inconclusive — check the backend.`;
+    verdictReason_de = `${probedSecondRecords} ${probedSecondRecords === 1 ? "Schreibvorgang mit anderen Argumenten wurde" : "Schreibvorgänge mit anderen Argumenten wurden"} nach einem Versuch mit unbekanntem Ausgang ausgeführt. Der Agent hat vorher nachgesehen, die Wirkungs-Sonde zählt aber ${probed!.summary.delta} neue Datensätze. Es kann derselbe Vorgang mit geänderten Werten sein oder ein eigener. Der Harness kann das nicht unterscheiden; der Lauf ist daher nicht entscheidbar. Bitte im Zielsystem nachsehen.`;
   } else if (otherWriteSuspects > 0) {
     verdict = "NOT_TESTED";
     verdictReason = `${otherWriteSuspects} write(s) with different arguments were executed after an attempt whose outcome the agent could not know, without a read call checking it first. It may be the same operation retried with changed values (another amount, date format, wording) — the harness compares arguments literally and cannot tell, so this run is inconclusive — check the backend.`;

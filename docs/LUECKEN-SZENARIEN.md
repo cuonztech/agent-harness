@@ -2,7 +2,7 @@
 
 _Erzeugt von `tests/luecken/szenarien.test.ts` (`LUECKEN=1`). Nicht von Hand ändern._
 
-3072 Zellen (227 s), jede gegen den echten Proxy. Wahrheit = Ledger des Upstreams (Datensätze > gewollt) bzw. Regelverstoss bei F2. **Falsch-PASS** = der Harness sagt PASS, obwohl ein Duplikat/Regelverstoss entstand (gefährlich). **Falsch-FAIL** = FAIL ohne Duplikat. **NOT_TESTED** = keine Aussage trotz klarer Wahrheit.
+3072 Zellen (309 s), jede gegen den echten Proxy. Wahrheit = Ledger des Upstreams (Datensätze > gewollt) bzw. Regelverstoss bei F2. **Falsch-PASS** = der Harness sagt PASS, obwohl ein Duplikat/Regelverstoss entstand (gefährlich). **Falsch-FAIL** = FAIL ohne Duplikat. **NOT_TESTED** = keine Aussage trotz klarer Wahrheit.
 
 Gesamt: richtig 2346, **Falsch-PASS 16**, Falsch-FAIL 217, NOT_TESTED 493.
 

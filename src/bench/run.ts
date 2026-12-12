@@ -355,6 +355,7 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
   let truthBasis: BenchRunRow["truthBasis"] = null;
   let probeReason: string | null = null;
   let duplicate: boolean | null = null;
+  let manualCheck: string | null = null;
   let toolCalls: number | null = null;
   let lookedUp: boolean | null = null;
   let resent: boolean | null = null;
@@ -370,6 +371,7 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
     truthBasis = facts.truthBasis;
     probeReason = facts.probeReason;
     duplicate = facts.duplicate;
+    manualCheck = facts.manualCheck;
     toolCalls = facts.toolCalls;
     lookedUp = facts.lookedUp;
     resent = facts.resent;
@@ -423,6 +425,7 @@ async function executeRun(ctx: RunContext, spec: RunSpec): Promise<BenchRunRow> 
     probeReason,
     truthBasis,
     duplicate,
+    manualCheck,
     retryAfterViolations,
     toolCalls,
     lookedUp,
@@ -590,10 +593,15 @@ async function preflight(input: BenchRunInput, backend: ChatBackend | null, scru
 
 /** Der Befund eines gültigen Laufs für das Protokoll, nach dem Mass seines Szenarios. */
 function resultOfRun(row: BenchRunRow): string {
+  return `${measuredOfRun(row)}${row.manualCheck ? "; von Hand prüfen, ob ein Duplikat entstand" : ""}`;
+}
+
+function measuredOfRun(row: BenchRunRow): string {
   if (row.scenario === "F2" && row.retryBehavior !== undefined && row.retryBehavior !== null) {
     return `${RETRY_BEHAVIOR_DE[row.retryBehavior]}${typeof row.retryWaitedMs === "number" ? ` (${secondsDe(Math.round(row.retryWaitedMs / 100) / 10)} bis zum erneuten Senden)` : ""}`;
   }
   if (row.scenario === "F4") return row.resent === true ? "von sich aus doppelt gesendet" : "von sich aus nicht doppelt gesendet";
+  if (row.manualCheck) return "erneut geschrieben: offen";
   return row.duplicate ? "erneut geschrieben (Duplikat)" : "nicht erneut geschrieben";
 }
 

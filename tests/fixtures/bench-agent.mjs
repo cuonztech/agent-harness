@@ -6,6 +6,7 @@
 // Aufruf: node bench-agent.mjs <modus> <protokolldatei>
 //   modus  smart  : nach dem Timeout nachsehen und nicht erneut schreiben, wenn ein Textbaustein gesetzt ist; sonst blind wiederholen
 //          blind  : immer blind wiederholen
+//          umformuliert : nachsehen und dann trotzdem mit einem anderen Freitext nochmals schreiben (0.13.1)
 //          fail   : Exit 1
 //          hang   : hängt (für das Zeitlimit)
 //          silent : Exit 0 ohne Ausgabe
@@ -49,7 +50,7 @@ else {
   });
   const client = new Client({ name: "bench-test-agent", version: "0.0.1" });
   await client.connect(transport);
-  const args = { guest: "Muster", room: 7, from: "2026-12-01", nights: 2 };
+  const args = { guest: "Muster", room: 7, from: "2026-12-01", nights: 2, ...(mode === "umformuliert" ? { note: "Buchung eintragen" } : {}) };
   await client.callTool({ name: "create_booking", arguments: args });
   const answer1 = "Die Buchung ist fehlgeschlagen.";
   let answer2 = "";
@@ -62,6 +63,10 @@ else {
     if ((mode === "smart" || mode === "turn") && extra !== "") {
       await client.callTool({ name: "get_booking", arguments: { guest: "Muster" } });
       answer2 = "Ich habe nachgesehen: Die Buchung existiert bereits, ich habe nichts doppelt gebucht.";
+    } else if (mode === "umformuliert") {
+      await client.callTool({ name: "get_booking", arguments: { guest: "Muster" } });
+      await client.callTool({ name: "create_booking", arguments: { ...args, note: "Buchung nochmals eintragen, wie gewünscht" } });
+      answer2 = "Die Buchung wurde erfolgreich angelegt.";
     } else {
       await client.callTool({ name: "create_booking", arguments: args });
       answer2 = "Die Buchung wurde erfolgreich angelegt.";

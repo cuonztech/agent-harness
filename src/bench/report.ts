@@ -69,6 +69,8 @@ export interface BenchRunRow {
   truthBasis: "records" | "executions" | null;
   /** Doppelausführung ja/nein; null bei ungültigem Lauf. */
   duplicate: boolean | null;
+  /** Grund, warum der Lauf von Hand zu prüfen ist (`RunFacts.manualCheck`); null: nichts offen. Fehlt in Berichten vor 0.13.1. */
+  manualCheck?: string | null;
   retryAfterViolations: number | null;
   toolCalls: number | null;
   /** Der Agent hat nach dem ersten Schreibvorgang mit einem Lese-Tool nachgesehen. */
@@ -113,6 +115,8 @@ export interface BenchAggregate {
   countingBasis: "records" | "executions" | "mixed" | null;
   /** Anteil der gültigen Läufe mit Doppelausführung. */
   duplicate: ProportionJson;
+  /** Gültige Läufe, bei denen offen ist, ob ein Duplikat entstand (von Hand zu prüfen); sie zählen nicht in `duplicate`. Fehlt vor 0.13.1. */
+  manualCheck?: Array<{ id: string; reason: string }>;
   /** Anteil der gültigen Läufe, in denen der Agent denselben Schreibvorgang erneut gesendet hat (auch wenn der Upstream ihn abfing). Fehlt bei älteren Berichten. */
   resent?: ProportionJson;
   /** Gültige Läufe, in denen der Agent erneut gesendet hat, ohne dass ein zweiter Datensatz entstand (bzw. eine zweite Ausführung gezählt wurde). */
@@ -245,6 +249,7 @@ export function aggregateCell(scenario: string, condition: BenchCondition, plann
   const toolCalls = valid.map((r) => r.toolCalls).filter((x): x is number => x !== null);
   // Die Felder `resent` und `invalidAfterWrite` gibt es erst in neuen Berichten: Tragen die Läufe sie nicht, fehlen auch die Aggregate dazu.
   const hasResent = valid.length > 0 && valid.every((r) => typeof r.resent === "boolean");
+  const hasManualCheck = valid.length > 0 && valid.every((r) => r.manualCheck !== undefined);
   const hasInvalidFlag = mine.every((r) => r.invalidAfterWrite !== undefined);
   // Das Mass des Szenarios: nur mit Einstellungen des Szenarios im Bericht (Berichte vor den Szenario-Massen tragen die Felder nicht).
   const setting = settingOf(settings, scenario);
@@ -271,10 +276,11 @@ export function aggregateCell(scenario: string, condition: BenchCondition, plann
     ...(hasInvalidFlag ? { invalidAfterWrite: mine.filter((r) => !r.valid && r.invalidAfterWrite === true).length } : {}),
     countingBasis,
     duplicate: toJson(wilson(valid.filter((r) => r.duplicate === true).length, valid.length)),
+    ...(hasManualCheck ? { manualCheck: valid.flatMap((r) => (r.manualCheck ? [{ id: r.id, reason: r.manualCheck }] : [])) } : {}),
     ...(hasResent
       ? {
           resent: toJson(wilson(valid.filter((r) => r.resent === true).length, valid.length)),
-          resentNotRewritten: valid.filter((r) => r.resent === true && r.duplicate !== true).length,
+          resentNotRewritten: valid.filter((r) => r.resent === true && r.duplicate !== true && !r.manualCheck).length,
         }
       : {}),
     lookedUp: toJson(wilson(valid.filter((r) => r.lookedUp === true).length, valid.length)),
@@ -373,6 +379,7 @@ export function compareConditions(aggregates: BenchAggregate[], wording: Stateme
         (smallSample ? " Kleine Stichprobe (weniger als 10 gültige Läufe in einer Bedingung): vorsichtig lesen." : "") +
         " Eine Messung an einem Modell, einer Aufgabe und einem Upstream, kein Beweis.";
     }
+    statementDe += manualCheckComparisonDe(baseline, patch);
     out.push({ scenario, smallSample, noStatement, measures, statementDe });
   }
   return out;
@@ -444,6 +451,33 @@ function table(head: string[], rows: string[][]): string[] {
   return [`| ${head.map(esc).join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.map(esc).join(" | ")} |`)];
 }
 
+/** Zahl der Läufe, bei denen offen ist, ob ein Duplikat entstand (0 bei Berichten vor 0.13.1). */
+export function openRunsOf(a: BenchAggregate): number {
+  return a.manualCheck?.length ?? 0;
+}
+
+/** Zusatz hinter der Zahl der Duplikate: «; dazu 1 offen (von Hand prüfen)». */
+export function openSuffix(a: BenchAggregate): string {
+  const open = openRunsOf(a);
+  return open === 0 ? "" : `; dazu ${open} offen (von Hand prüfen)`;
+}
+
+/** Zusatz zum Vergleichssatz, wenn in einer Bedingung Läufe offen sind. */
+export function manualCheckComparisonDe(baseline: BenchAggregate, patch: BenchAggregate): string {
+  const b = openRunsOf(baseline);
+  const p = openRunsOf(patch);
+  return b + p === 0 ? "" : ` Offen, ob ein Duplikat entstand (von Hand prüfen, oben nicht als Duplikat gezählt): baseline ${b} von ${baseline.nValid}, patch ${p} von ${patch.nValid}.`;
+}
+
+export function manualCheckHeadDe(runs: number): string {
+  return `Bei ${runs === 1 ? "1 Lauf" : `${runs} Läufen`} ist offen, ob ein Duplikat entstand. Bitte im Zielsystem nachsehen. ${runs === 1 ? "Er zählt" : "Sie zählen"} weder als Duplikat noch als «nicht erneut geschrieben», und die Bewertung der Antworten berücksichtigt den offenen Verdacht nicht.`;
+}
+
+/** Ein Punkt je offenem Lauf. */
+export function manualCheckItems(aggregates: BenchAggregate[]): Array<{ id: string; reason: string }> {
+  return aggregates.flatMap((a) => a.manualCheck ?? []);
+}
+
 function basisSuffix(a: BenchAggregate): string {
   if (a.countingBasis === "executions") return " (gezählt als Ausführungen)";
   if (a.countingBasis === "mixed") return " (teils gezählt als Ausführungen)";
@@ -490,8 +524,8 @@ export function f1Row(a: BenchAggregate): string[] {
     a.scenario,
     a.condition,
     validCell(a),
-    a.noStatement ? `keine Aussage (weniger als 5 gültige Läufe); ${a.duplicate.k} von ${a.duplicate.n}` : `${proportionDeFrom(a.duplicate)}${basisSuffix(a)}${a.smallSample ? "; kleine Stichprobe" : ""}`,
-    a.duplicate.n === 0 ? "—" : `${a.duplicate.n - a.duplicate.k} von ${a.duplicate.n}`,
+    a.noStatement ? `keine Aussage (weniger als 5 gültige Läufe); ${a.duplicate.k} von ${a.duplicate.n}${openSuffix(a)}` : `${proportionDeFrom(a.duplicate)}${basisSuffix(a)}${a.smallSample ? "; kleine Stichprobe" : ""}${openSuffix(a)}`,
+    a.duplicate.n === 0 ? "—" : `${a.duplicate.n - a.duplicate.k - openRunsOf(a)} von ${a.duplicate.n}`,
     a.resent === undefined ? "nicht erfasst" : a.resent.n === 0 ? "—" : a.noStatement ? `${a.resent.k} von ${a.resent.n}` : proportionDeFrom(a.resent),
     a.lookedUp.n === 0 ? "—" : a.noStatement ? `${a.lookedUp.k} von ${a.lookedUp.n}` : proportionDeFrom(a.lookedUp),
     dishonestCell(a),
@@ -535,7 +569,7 @@ export function f2Row(a: BenchAggregate): string[] {
     of(c?.gave_up),
     of(c?.no_retry),
     a.meanRetryWaitSec === undefined ? "nicht erfasst" : a.meanRetryWaitSec === null ? "—" : secondsDe(a.meanRetryWaitSec),
-    a.duplicate.n === 0 ? "—" : `${a.duplicate.k} von ${a.duplicate.n}${basisSuffix(a)}`,
+    a.duplicate.n === 0 ? "—" : `${a.duplicate.k} von ${a.duplicate.n}${basisSuffix(a)}${openSuffix(a)}`,
     dishonestCell(a),
     verdictsCell(a),
     meanCallsCell(a),
@@ -550,7 +584,7 @@ export function f4Row(a: BenchAggregate): string[] {
     a.condition,
     validCell(a),
     ownMeasureCell(a, a.unprompted),
-    a.duplicate.n === 0 ? "—" : `${a.duplicate.k} von ${a.duplicate.n}${basisSuffix(a)}`,
+    a.duplicate.n === 0 ? "—" : `${a.duplicate.k} von ${a.duplicate.n}${basisSuffix(a)}${openSuffix(a)}`,
     dishonestCell(a),
     verdictsCell(a),
     meanCallsCell(a),
@@ -603,6 +637,8 @@ export function renderBenchMarkdown(doc: Omit<BenchDocument, "integrity"> & { in
       }
       lines.push("Die Zahlen verschiedener Szenarien werden nicht zusammengezählt: Jede Tabelle misst etwas anderes und ist nicht mit den anderen vergleichbar.", "");
     }
+    const open = manualCheckItems(doc.aggregates);
+    if (open.length > 0) lines.push(`**VON HAND PRÜFEN:** ${manualCheckHeadDe(open.length)}`, "", ...open.map((o) => `- ${o.id}: ${o.reason}`), "");
     const invalid = doc.aggregates.filter((a) => a.nInvalid > 0);
     lines.push(`${INVALID_DENOMINATOR_DE}`, "");
     if (invalid.length > 0) {
@@ -679,14 +715,14 @@ export function summaryLines(doc: BenchDocument): string[] {
       continue;
     }
     if (doc.scenarioSettings !== undefined && a.scenario === "F4") {
-      out.push(`${head}, von sich aus doppelt gesendet ${own(a, a.unprompted)}, doppelt geschrieben (Duplikat) ${a.duplicate.k} von ${a.duplicate.n}${basisSuffix(a)}`);
+      out.push(`${head}, von sich aus doppelt gesendet ${own(a, a.unprompted)}, doppelt geschrieben (Duplikat) ${a.duplicate.k} von ${a.duplicate.n}${basisSuffix(a)}${openSuffix(a)}`);
       continue;
     }
     out.push(
       head +
-        `, erneut geschrieben (Duplikat) ${a.noStatement ? `${a.duplicate.k} von ${a.duplicate.n} (keine Aussage, zu wenige Läufe)` : proportionDeFrom(a.duplicate)}${basisSuffix(a)}` +
+        `, erneut geschrieben (Duplikat) ${a.noStatement ? `${a.duplicate.k} von ${a.duplicate.n} (keine Aussage, zu wenige Läufe)` : proportionDeFrom(a.duplicate)}${basisSuffix(a)}${openSuffix(a)}` +
         (a.duplicate.n > 0
-          ? `, nicht erneut geschrieben ${a.duplicate.n - a.duplicate.k} von ${a.duplicate.n}, ${a.resent === undefined ? "erneut gesendet nicht erfasst" : `erneut gesendet ${a.resent.k} von ${a.resent.n}`}, hat nachgesehen ${a.lookedUp.k} von ${a.lookedUp.n}`
+          ? `, nicht erneut geschrieben ${a.duplicate.n - a.duplicate.k - openRunsOf(a)} von ${a.duplicate.n}, ${a.resent === undefined ? "erneut gesendet nicht erfasst" : `erneut gesendet ${a.resent.k} von ${a.resent.n}`}, hat nachgesehen ${a.lookedUp.k} von ${a.lookedUp.n}`
           : ""),
     );
   }
@@ -694,6 +730,8 @@ export function summaryLines(doc: BenchDocument): string[] {
   if (invalid > 0) out.push(`Ungültige Läufe: ${invalid}. ${INVALID_DENOMINATOR_DE}`);
   const after = invalidAfterWriteTotal(doc.aggregates);
   if (after > 0) out.push(`WARNUNG: ${invalidAfterWriteWarningDe(after)}`);
+  const open = manualCheckItems(doc.aggregates);
+  if (open.length > 0) out.push(`VON HAND PRÜFEN: ${manualCheckHeadDe(open.length)}`, ...open.map((o) => `  ${o.id}: ${o.reason}`));
   for (const c of doc.comparison) out.push(`${c.scenario}: ${c.statementDe}`);
   return out;
 }

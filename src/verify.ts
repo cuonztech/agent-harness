@@ -541,6 +541,7 @@ async function checkRunFiles(file: Record<string, unknown>, dir: string | undefi
   const changed: string[] = [];
   const badPath: string[] = [];
   const derived: string[] = [];
+  const openRuns: string[] = [];
   let present = 0;
   let derivedRuns = 0;
   const read = async (path: unknown, expected: unknown): Promise<Buffer | null> => {
@@ -625,6 +626,10 @@ async function checkRunFiles(file: Record<string, unknown>, dir: string | undefi
             if (row.retryBehavior !== undefined || row.retryWaitedMs !== undefined || (settings !== undefined && row.scenario === "F2" && settingOf(settings, "F2") !== undefined)) {
               compare.push(["retryBehavior", row.retryBehavior, facts.retryBehavior], ["retryWaitedMs", row.retryWaitedMs, facts.retryWaitedMs]);
             }
+            // Seit 0.13.1 (Regelversion 5) trägt jeder gültige Lauf das Feld: Fehlt es dort, ist es ein Widerspruch. Einem älteren Bericht fehlt es
+            // zu Recht; dann sagt die Prüfung, welche Läufe nach heutiger Regel von Hand zu prüfen sind.
+            if (row.manualCheck !== undefined || (typeof file.claimCheckVersion === "number" && file.claimCheckVersion >= 5)) compare.push(["manualCheck", row.manualCheck, facts.manualCheck]);
+            else if (facts.manualCheck !== null) openRuns.push(`${row.id}: ${facts.manualCheck}`);
             if (row.probeReason !== undefined) compare.push(["probeReason", row.probeReason, facts.probeReason]);
             for (const [name, stored, fromRaw] of compare) {
               if (JSON.stringify(stored) !== JSON.stringify(fromRaw)) derived.push(`${row.id}: ${name} im Bericht ${JSON.stringify(stored)}, aus dem Report des Proxys abgeleitet ${JSON.stringify(fromRaw)}`);
@@ -645,6 +650,9 @@ async function checkRunFiles(file: Record<string, unknown>, dir: string | undefi
   }
   if (derived.length > 0) {
     result.mismatches.push(`Die Zeilen in runs[] widersprechen den Rohdaten in runs/ (${derived.length} ${plural(derived.length, "Abweichung", "Abweichungen")}):`, ...derived.slice(0, 8).map((d) => `  ${d}`), ...(derived.length > 8 ? [`  ... und ${derived.length - 8} weitere`] : []));
+  }
+  if (result.mismatches.length === 0 && openRuns.length > 0) {
+    result.ok.push(`Hinweis: Der Bericht stammt aus einer Fassung vor 0.13.1 und weist offene Läufe nicht aus; dort zählen sie als «nicht erneut geschrieben». Nach heutiger Regel ist bei ${openRuns.length} ${plural(openRuns.length, "Lauf", "Läufen")} offen, ob ein Duplikat entstand. Bitte im Zielsystem nachsehen:`, ...openRuns.map((o) => `  ${o}`));
   }
   if (result.mismatches.length === 0) {
     result.ok.push(

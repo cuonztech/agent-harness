@@ -67,6 +67,7 @@ export async function writeBenchFolder(dir: string, runsPerCell = 5): Promise<Sy
         probeReason: facts.probeReason,
         truthBasis: facts.truthBasis,
         duplicate: facts.duplicate,
+        manualCheck: facts.manualCheck,
         retryAfterViolations: facts.retryAfterViolations,
         toolCalls: facts.toolCalls,
         lookedUp: facts.lookedUp,

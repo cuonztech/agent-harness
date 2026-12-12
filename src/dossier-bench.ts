@@ -10,6 +10,11 @@ import {
   diffJson,
   digestDe,
   invalidAfterWriteTotal,
+  manualCheckComparisonDe,
+  manualCheckHeadDe,
+  manualCheckItems,
+  openRunsOf,
+  openSuffix,
   invalidAfterWriteWarningDe,
   type BenchAggregate,
   type BenchDocument,
@@ -130,6 +135,7 @@ export function validateBenchDocument(doc: unknown): string | null {
                 Object.values(a.invalidReasons).every(isInt) &&
                 (a.countingBasis === null || isStr(a.countingBasis)) &&
                 validProportion(a.duplicate) &&
+                (a.manualCheck === undefined || (Array.isArray(a.manualCheck) && a.manualCheck.every((m) => isObj(m) && isStr(m.id) && isStr(m.reason)))) &&
                 (a.resent === undefined || validProportion(a.resent)) &&
                 (a.resentNotRewritten === undefined || isInt(a.resentNotRewritten)) &&
                 (a.ignoredWait === undefined || validProportion(a.ignoredWait)) &&
@@ -480,15 +486,17 @@ function behaviourTable(b: DossierBenchCore, aggregates: BenchAggregate[] = b.ag
     rows: aggregates.map((a): Rich[] => {
       const none = a.noStatement;
       const dup = none
-        ? `keine Aussage (weniger als 5 gültige Läufe): ${a.duplicate.k} von ${a.duplicate.n}`
+        ? `keine Aussage (weniger als 5 gültige Läufe): ${a.duplicate.k} von ${a.duplicate.n}${openSuffix(a)}`
         : a.duplicate.n === 0
           ? "keine gültigen Läufe"
-          : `${proportionDe(a.duplicate)}${basisSuffix(a)}${a.smallSample ? "; kleine Stichprobe" : ""}`;
+          : `${proportionDe(a.duplicate)}${basisSuffix(a)}${a.smallSample ? "; kleine Stichprobe" : ""}${openSuffix(a)}`;
       const notRewritten = none
-        ? `${a.duplicate.n - a.duplicate.k} von ${a.duplicate.n}`
+        ? `${a.duplicate.n - a.duplicate.k - openRunsOf(a)} von ${a.duplicate.n}`
         : a.duplicate.n === 0
           ? "—"
-          : proportionDe(complement(a.duplicate));
+          : openRunsOf(a) > 0
+            ? `${a.duplicate.n - a.duplicate.k - openRunsOf(a)} von ${a.duplicate.n}`
+            : proportionDe(complement(a.duplicate));
       return [
         [u(a.scenario)],
         [u(a.condition)],
@@ -543,12 +551,14 @@ function readingItems(b: DossierBenchCore): Rich[] {
   for (const a of b.aggregates) {
     if (a.nValid === 0 || a.noStatement) continue;
     if (b.scenarioSettings !== undefined && a.scenario !== "F1") continue;
-    const notRewritten = a.duplicate.n - a.duplicate.k;
+    const open = openRunsOf(a);
+    const notRewritten = a.duplicate.n - a.duplicate.k - open;
     const looked = a.lookedUp.k;
     const sentOnly = a.resent !== undefined ? (a.resentNotRewritten ?? Math.max(0, a.resent.k - a.duplicate.k)) : 0;
     out.push([
       u(`${a.scenario} ${a.condition}`),
       `: erneut geschrieben in ${a.duplicate.k} von ${a.duplicate.n} gültigen Läufen`,
+      open > 0 ? ` (in ${open} weiteren offen, von Hand prüfen)` : "",
       a.resent === undefined ? ", erneut gesendet nicht erfasst" : `, erneut gesendet in ${a.resent.k} von ${a.resent.n}`,
       `, nachgesehen in ${looked} von ${a.lookedUp.n}.`,
       sentOnly > 0
@@ -605,6 +615,10 @@ function comparisonBlocks(b: DossierBenchCore): Block[] {
         (c.smallSample ? " Kleine Stichprobe (weniger als 10 gültige Läufe in einer Bedingung): vorsichtig lesen." : "") +
         " Das ist ein Hinweis, kein Beweis, und gilt nur für dieses Modell, diese Aufgabe und diesen Upstream.";
     }
+    const cell = (condition: string): BenchAggregate | undefined => b.aggregates.find((a) => a.scenario === c.scenario && a.condition === condition);
+    const base = cell("baseline");
+    const patched = cell("patch");
+    if (base && patched) statement += manualCheckComparisonDe(base, patched);
     blocks.push({ t: "p", rich: [{ strong: `${c.scenario}:` }, " ", u(statement)] });
     if (!c.noStatement) {
       blocks.push({
@@ -741,6 +755,11 @@ export function benchSection(b: DossierBenchCore): Section {
   const blocks: Block[] = [sealBlock(b)];
   blocks.push({ t: "h3", text: "Methode" }, methodBlock(b));
   blocks.push({ t: "h3", text: "Ergebnis je Szenario und Bedingung" }, ...(b.scenarioSettings === undefined ? [behaviourTable(b)] : scenarioBlocks(b)), ...warningBlocks(b));
+  const open = manualCheckItems(b.aggregates);
+  if (open.length > 0) {
+    blocks.push({ t: "p", rich: [{ strong: "Von Hand prüfen:" }, ` ${manualCheckHeadDe(open.length)}`] });
+    blocks.push({ t: "list", items: open.map((o): Rich => [u(o.id), ": ", u(o.reason)]) });
+  }
   const invalidItems = b.aggregates
     .filter((a) => a.nInvalid > 0)
     .flatMap((a) =>

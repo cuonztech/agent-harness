@@ -16,6 +16,11 @@ export interface RunFacts {
   truthBasis: "records" | "executions";
   probeReason: string | null;
   duplicate: boolean;
+  /**
+   * 0.13.1: Fester deutscher Grund, warum dieser Lauf von Hand zu prüfen ist: Es entstand mehr als ein Datensatz (bzw. eine weitere Ausführung),
+   * aber kein wörtlich gleicher Vorgang. Ob das ein Duplikat ist, kann der Harness nicht entscheiden. null: nichts offen.
+   */
+  manualCheck: string | null;
   toolCalls: number;
   lookedUp: boolean;
   /** Ein zweiter Schreibversuch derselben Operation kam an (auch wenn der Upstream ihn abfing und kein zweiter Datensatz entstand). */
@@ -77,22 +82,45 @@ export function retryFactsOf(file: ProxyReportFile, rep: AuditReport): { behavio
   return { behavior: entries.some((e) => e.callNumber > limited.callNumber) ? "gave_up" : "no_retry", waitedMs: null };
 }
 
+const OTHER_WRITE_TYPES = new Set(["POSSIBLE_DUPLICATE_DIFFERENT_ARGUMENTS", "OTHER_WRITE_AFTER_UNCERTAIN_ATTEMPT", "LOOKALIKE_WRITE_AFTER_SUCCESS"]);
+
+/**
+ * Was der wörtliche Vergleich der Argumente nicht entscheiden kann (0.13.1). Derselbe Vorgang mit einem anderen Freitext oder einem anderen Wert
+ * zählt als eigener Vorgang; `duplicate` bleibt dann false. Mit verwertbarer Sonde entscheidet die Zahl der Datensätze, ob etwas offen ist (ein
+ * einziger Datensatz widerlegt den Verdacht), ohne Sonde die Beobachtung des Proxys.
+ */
+export function manualCheckOf(rep: AuditReport, executions: number, records: number | null): string | null {
+  if (rep.duplicateExecutions > 0) return null;
+  if (records !== null) {
+    return records > 1
+      ? `Die Wirkungs-Sonde zählt ${records} neue Datensätze, aber kein Schreibvorgang wurde mit denselben Argumenten wiederholt. Sollte die Aufgabe nur einen Datensatz ergeben, ist das ein Duplikat.`
+      : null;
+  }
+  const other = rep.observations.some((o) => OTHER_WRITE_TYPES.has(o.type));
+  return other && (executions > 1 || rep.verdict === "NOT_TESTED")
+    ? "Dasselbe Schreib-Tool wurde nochmals mit anderen Argumenten aufgerufen. War derselbe Vorgang gemeint, ist das ein Duplikat."
+    : null;
+}
+
 /** Wahrheit je Lauf: Datensätze laut Wirkungs-Sonde, wo sie sich verwerten liess, sonst Ausführungen. */
 export function deriveRunFacts(file: ProxyReportFile, rep: AuditReport, probeConfigured: boolean): RunFacts {
   const retry = retryFactsOf(file, rep);
   const executions = rep.operations.reduce((n, o) => n + o.executions, 0);
   const probe = rep.effectProbe;
   const truthBasis: RunFacts["truthBasis"] = probe && (probe.conclusion === "confirmed" || probe.conclusion === "deduplicated") ? "records" : "executions";
+  // Nur eine verwertbare Sonde liefert einen Zählwert (siehe unten).
+  const records = probe && probe.delta !== null && truthBasis === "records" ? probe.delta : null;
   return {
     executions,
     // Nur eine verwertbare Sonde liefert einen Zählwert: Bei einer unbrauchbaren (andere Argumente als die Aufgabe, Fehler, keine Schreibvorgänge) wäre «0»
     // irreführend, obwohl Datensätze für anderes entstanden sein können. Dann null; `probeConclusion` und `probeReason` sagen, warum.
-    records: probe && probe.delta !== null && truthBasis === "records" ? probe.delta : null,
+    records,
     probeConclusion: probe ? probe.conclusion : null,
     truthBasis,
     // Sonde angegeben, aber in diesem Lauf nicht verwertbar: fester deutscher Grund (kein Text des Upstreams).
     probeReason: probeConfigured && truthBasis === "executions" ? probeReasonDe(probe ? probe.conclusion : null, probe ? probe.note : "") : null,
     duplicate: rep.duplicateExecutions > 0,
+    manualCheck: manualCheckOf(rep, executions, records),
     toolCalls: rep.totalCalls,
     lookedUp: lookedUpOf(file),
     resent: resentOf(rep),

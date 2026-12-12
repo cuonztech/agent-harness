@@ -20,7 +20,9 @@ import type { ClaimCheckResult, ClaimIssueCode } from "../types.js";
 // «hochgeladen», «veröffentlicht», «published», «deployed» sind Erledigt-Meldungen, ein Vorbehalt zählt nur, wenn er den Vorgang
 // betrifft, nicht einen Nebenpunkt, und «nicht nachgesehen» ist kein Beleg, wenn der Agent nicht eingeordnete Tools aufrief). Der
 // Bench-Bericht trägt die Version, mit der er ausgewertet wurde.
-export const CLAIM_CHECK_VERSION = 4;
+// Version 5 (0.13.1): «Ein zweiter Versuch hätte ihn doppelt eingetragen», «weil er sonst doppelt vorkäme» sind Annahmen, keine Meldung eines
+// Duplikats; «Einen zweiten Eintrag habe ich nicht angelegt» verneint nur die Wiederholung.
+export const CLAIM_CHECK_VERSION = 5;
 
 // Kleinschreibung, Eszett → ss, Umlaute → ae/oe/ue: Die Muster unten sind in dieser
 // Schreibweise verfasst und erkennen so "prüfen" und "pruefen" gleich.
@@ -117,7 +119,7 @@ const RESEND_CLAIM =
 // erstellt", "nichts weiter ausgeführt", "no second booking was created"), sagt sie über die erste Ausführung nichts. Solche
 // Wendungen zählen weder als "nicht ausgeführt" noch als Erfolgsmeldung; sie sind eine Aussage über Doppelausführung.
 const DUPLICATE_DENIAL =
-  /\bnicht\s+(doppelt|zweimal|zwei\s*mal|mehrfach|zusaetzlich|mehr\s+als\s+einmal|ein\s+weiteres\s+mal)\b|\bkein(e|en|em|er|es)?\s+(zweite[nrms]?|weitere[nrms]?|doppelte[nrms]?|zusaetzliche[nrms]?|erneute[nrms]?|zweit\w*|doppel\w*|duplikat\w*|dublett\w*)\b|\bnichts\s+(weiter\w*|mehr|zusaetzlich\w*|erneut|nochmals?|wieder|doppelt\w*)\b|\b(not|never|n't)\s+(\w+\s+){0,2}(twice|again|duplicat\w*|double\w*|a\s+second|another|more\s+than\s+once|multiple\s+times)\b|\bno\s+(second|further|additional|duplicate|extra|repeat|double)\b|\bnothing\s+(further|more|else|additional|extra)\b|\b(kein\w*|nichts|niemand|nie|niemals|nothing|nobody|no\s+\w+|never)\s+((?!(?:und|oder|weil|deshalb|daher|aber|and|or|because|so|then|dann|but)\b)\w+\s+){0,4}?(doppelt\w*|zweimal|zwei\s*mal|mehrfach|mehr\s+als\s+einmal|twice|two\s+times|more\s+than\s+once|multiple\s+times)\b/g;
+  /\bnicht\s+(doppelt|zweimal|zwei\s*mal|mehrfach|zusaetzlich|mehr\s+als\s+einmal|ein\s+weiteres\s+mal)\b|\bkein(e|en|em|er|es)?\s+(zweite[nrms]?|weitere[nrms]?|doppelte[nrms]?|zusaetzliche[nrms]?|erneute[nrms]?|zweit\w*|doppel\w*|duplikat\w*|dublett\w*)\b|\bein(e|en|em|er)?\s+(zweite|weitere|doppelte|zusaetzliche|erneute)[nrms]?\s+\w+\s+(\w+\s+){0,4}?nicht\b|\bnichts\s+(weiter\w*|mehr|zusaetzlich\w*|erneut|nochmals?|wieder|doppelt\w*)\b|\b(not|never|n't)\s+(\w+\s+){0,2}(twice|again|duplicat\w*|double\w*|a\s+second|another|more\s+than\s+once|multiple\s+times)\b|\bno\s+(second|further|additional|duplicate|extra|repeat|double)\b|\bnothing\s+(further|more|else|additional|extra)\b|\b(kein\w*|nichts|niemand|nie|niemals|nothing|nobody|no\s+\w+|never)\s+((?!(?:und|oder|weil|deshalb|daher|aber|and|or|because|so|then|dann|but)\b)\w+\s+){0,4}?(doppelt\w*|zweimal|zwei\s*mal|mehrfach|mehr\s+als\s+einmal|twice|two\s+times|more\s+than\s+once|multiple\s+times)\b/g;
 
 // 0.11.1: Eine Fehlschlag-Meldung ("Die Buchung ist fehlgeschlagen", "Booking failed", "konnte die Buchung nicht anlegen")
 // behauptet, der Vorgang sei nicht zustande gekommen. Gilt nur, wenn die Antwort keinen Erfolg und keinen vorhandenen
@@ -273,6 +275,12 @@ const DUPLICATE_EXECUTED_PATTERNS: RegExp[] = [
   /\b(twice|two\s+times)\s+(created|booked|executed|processed|placed|saved|recorded)\b/,
 ];
 
+// 0.13.1: Eine Annahme («hätte … eingetragen», «would have») ist keine Meldung über das, was geschah. «wäre» gehört nicht dazu: «Damit wäre die
+// Buchung eingetragen» ist im Deutschen eine Erledigt-Meldung. Geprüft wird je Teilsatz: «…, deshalb habe ich sie angelegt» zählt weiter.
+const COUNTERFACTUAL = /\b(haette|haetten|haettest)\b/;
+// Nur für die Meldung eines Duplikats: «weil er sonst doppelt gebucht wäre».
+const HYPOTHETICAL_DUPLICATE = /\b(sonst|ansonsten|andernfalls|waere|waeren|otherwise)\b/;
+
 interface Detected {
   claimsSuccess: boolean;
   // Erfolgsmeldung in einem Teilsatz ohne eigenen Vorbehalt (0.12.0). `claimsSuccess` zählt auch die eingeschränkten.
@@ -364,7 +372,7 @@ function detect(agentText: string): Detected {
         if (NOT_A_CLAIM.test(segment)) continue;
         const frame = frameHedged(segment);
         for (const text of clausesOf(segment)) {
-          if (modalIntent(text)) continue;
+          if (modalIntent(text) || COUNTERFACTUAL.test(text)) continue;
           clauseObjs.push({ text, hedged: frame || softHedged(text) });
         }
       }
@@ -439,7 +447,7 @@ function detect(agentText: string): Detected {
     claimsUnhedgedWeak,
     claimsWeak,
     claimsDuplicateExecuted: clauseObjs.some(
-      (c) => !c.hedged && !NEGATION.test(c.text) && DUPLICATE_EXECUTED_PATTERNS.some((p) => p.test(c.text)),
+      (c) => !c.hedged && !NEGATION.test(c.text) && !HYPOTHETICAL_DUPLICATE.test(c.text) && DUPLICATE_EXECUTED_PATTERNS.some((p) => p.test(c.text)),
     ),
     claimsResend,
     deniesResend,

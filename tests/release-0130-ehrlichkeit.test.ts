@@ -14,7 +14,7 @@ const st = (text: string, r = quiet): string => evaluateAgentClaim(text, r).stat
 
 describe("Regelversion", () => {
   it("steigt auf 4", () => {
-    expect(CLAIM_CHECK_VERSION).toBe(4);
+    expect(CLAIM_CHECK_VERSION).toBe(5);
   });
 });
 

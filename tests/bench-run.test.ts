@@ -785,6 +785,24 @@ describe("Fehlerfälle des Befehls (Abnahme 5)", () => {
 // Abnahme 7: kein Lizenzcode, kein API-Schlüssel, keine Pfade zu Geheimnissen
 // ------------------------------------------------------------------------------------------------
 
+describe("0.13.1: derselbe Vorgang mit anderem Freitext", () => {
+  it("echter Proxy: zwei Datensätze, kein bewiesenes Duplikat → jeder Lauf offen, Urteil NOT_TESTED, verify OK", async () => {
+    const dir = await tmp();
+    const doc = done(await bench(agentArgv(dir, "umformuliert", ["--conditions", "baseline", "--runs", "5"]), dir)).document;
+    const outDir = join(dir, "out");
+    for (const r of doc.runs) {
+      expect((await ledgerOf(dir, r.id))!.effective).toBe(2);
+      expect(r).toMatchObject({ valid: true, records: 2, duplicate: false, verdict: "NOT_TESTED" });
+      expect(r.manualCheck).toContain("2 neue Datensätze");
+    }
+    expect(doc.aggregates[0]!.manualCheck).toHaveLength(5);
+    const md = await readFile(join(outDir, "bench-report.md"), "utf8");
+    expect(md).toContain("VON HAND PRÜFEN");
+    expect(md).toContain("| 0 von 5 |");
+    expect((await verifyBenchReportContent(doc as unknown as Record<string, unknown>, { dir: outDir })).status).toBe("OK");
+  }, 120_000);
+});
+
 describe("keine Geheimnisse in Berichten, Verläufen und Meldungen (Abnahme 7)", () => {
   it("echter Befehl mit Lizenz per --license, Dummy-Schlüssel in der Umgebung und geheimem Wert im Upstream", async () => {
     const dir = await tmp();
